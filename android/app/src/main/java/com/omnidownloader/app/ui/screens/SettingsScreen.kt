@@ -3,6 +3,7 @@ package com.omnidownloader.app.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -410,6 +412,31 @@ fun SettingsScreen(
                             color = if (check.ok) DowniPalette.Success else DowniPalette.Rose
                         )
                     }
+                }
+
+                Spacer(Modifier.height(DowniSpacing.md))
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/MansoorjAhmad/Downi")
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        runCatching { context.startActivity(intent) }
+                    },
+                    border = BorderStroke(1.dp, DowniPalette.Lime.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressScale()
+                ) {
+                    Icon(
+                        Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = DowniPalette.Lime,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(DowniSpacing.xs))
+                    Text("Star on GitHub", color = DowniPalette.Lime, fontWeight = FontWeight.SemiBold)
                 }
 
                 Spacer(Modifier.height(DowniSpacing.md))
