@@ -69,13 +69,52 @@ data class PythonDownloadResult(
     val extraPaths: List<String> = emptyList()
 )
 
-object PythonEngine {
+/**
+ * A1: the seam between DOWNI's coordination layer and the on-device extractor.
+ * Everything above this interface is testable with a fake; everything below it
+ * can be replaced (Python today, a signed engine pack or a Kotlin extractor
+ * later) without touching the UI or the queue.
+ */
+interface Engine {
+    suspend fun inspect(context: Context, url: String): InspectResult
+    suspend fun playlistInspect(
+        context: Context,
+        url: String,
+        offset: Int = 0,
+        limit: Int = 50
+    ): PlaylistInspectResult
+    suspend fun engineInfo(context: Context): EngineInfo
+    suspend fun diagnose(context: Context): List<DiagCheck>
+    suspend fun clearCaches()
+    fun downloadBlocking(
+        context: Context,
+        url: String,
+        workDir: File,
+        formatId: String,
+        optsJson: String,
+        listener: DownloadProgressListener
+    ): PythonDownloadResult
+}
+
+object PythonEngine : Engine {
+
+    @Volatile
+    private var packChecked = false
 
     private fun ensureStarted(context: Context) {
         DowniNativeUtils.ensurePythonStarted(context.applicationContext)
+        if (!packChecked) {
+            packChecked = true
+            EnginePackManager.verifyAndActivate(context.applicationContext) { packDir ->
+                val py = Python.getInstance()
+                py.getModule("builtins").callAttr("exec", EnginePackManager.activationSnippet(packDir))
+                val info = py.getModule("downloader").callAttr("engine_info").toString()
+                JSONObject(info).optString("yt_dlp", "").isNotBlank()
+            }
+        }
     }
 
-    suspend fun inspect(context: Context, url: String): InspectResult = withContext(Dispatchers.IO) {
+    override suspend fun inspect(context: Context, url: String): InspectResult = withContext(Dispatchers.IO) {
         ensureStarted(context)
         val raw = Python.getInstance().getModule("downloader")
             .callAttr("inspect", url, Build.VERSION.SDK_INT)
@@ -127,11 +166,11 @@ object PythonEngine {
         )
     }
 
-    suspend fun playlistInspect(
+    override suspend fun playlistInspect(
         context: Context,
         url: String,
-        offset: Int = 0,
-        limit: Int = 50
+        offset: Int,
+        limit: Int
     ): PlaylistInspectResult = withContext(Dispatchers.IO) {
         ensureStarted(context)
         val pyObj = Python.getInstance().getModule("downloader")
@@ -168,7 +207,7 @@ object PythonEngine {
         )
     }
 
-    suspend fun engineInfo(context: Context): EngineInfo = withContext(Dispatchers.IO) {
+    override suspend fun engineInfo(context: Context): EngineInfo = withContext(Dispatchers.IO) {
         ensureStarted(context)
         val raw = Python.getInstance().getModule("downloader")
             .callAttr("engine_info")
@@ -180,7 +219,7 @@ object PythonEngine {
         )
     }
 
-    suspend fun diagnose(context: Context): List<DiagCheck> = withContext(Dispatchers.IO) {
+    override suspend fun diagnose(context: Context): List<DiagCheck> = withContext(Dispatchers.IO) {
         ensureStarted(context)
         val raw = Python.getInstance().getModule("downloader")
             .callAttr("diagnose")
@@ -201,7 +240,7 @@ object PythonEngine {
         }
     }
 
-    suspend fun clearCaches() = withContext(Dispatchers.IO) {
+    override suspend fun clearCaches() = withContext(Dispatchers.IO) {
         if (Python.isStarted()) {
             try {
                 Python.getInstance().getModule("downloader").callAttr("clear_caches")
@@ -210,7 +249,7 @@ object PythonEngine {
         }
     }
 
-    fun downloadBlocking(
+    override fun downloadBlocking(
         context: Context,
         url: String,
         workDir: File,

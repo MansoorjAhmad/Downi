@@ -1,6 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="app_name">DOWNI</string>
+    <string name="shortcut_paste_grab">Paste &amp; Grab</string>
+    <string name="shortcut_queue">Queue</string>
+    <string name="shortcut_vault">Vault</string>
     <string name="title_activity_main">DOWNI</string>
     <string name="package_name">com.omnidownloader.app</string>
     <string name="custom_url_scheme">com.omnidownloader.app</string>

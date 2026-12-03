@@ -1,7 +1,13 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'com.google.devtools.ksp'
 apply plugin: 'com.chaquo.python'
+
+// Q3: export Room schemas so every version bump is reviewable and testable.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
 
 chaquopy {
     defaultConfig {
@@ -40,10 +46,6 @@ android {
         compose true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = libs.versions.composeCompiler.get()
-    }
-
     defaultConfig {
         applicationId "com.omnidownloader.app"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -51,8 +53,8 @@ android {
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
         }
-        versionCode 67
-        versionName "4.0.0"
+        versionCode 68
+        versionName "4.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -85,7 +87,12 @@ android {
     testOptions {
         unitTests {
             returnDefaultValues = true
+            includeAndroidResources = true
         }
+    }
+
+    lint {
+        disable += "NullSafeMutableLiveData"
     }
 
     buildTypes {
@@ -113,9 +120,11 @@ dependencies {
     implementation libs.androidx.compose.ui.graphics
     implementation libs.androidx.compose.ui.tooling.preview
     implementation libs.androidx.compose.material3
+    implementation libs.androidx.compose.material.icons.core
     implementation libs.androidx.compose.material.icons
     implementation libs.haze
     debugImplementation libs.androidx.compose.ui.tooling
+    debugImplementation libs.androidx.compose.ui.test.manifest
 
     implementation libs.androidx.navigation.compose
     implementation libs.androidx.lifecycle.runtime.ktx
@@ -133,10 +142,20 @@ dependencies {
 
     implementation libs.okhttp
     implementation libs.coil.compose
+    implementation libs.coil.network.okhttp
     implementation libs.androidx.media3.exoplayer
+    implementation libs.androidx.media3.transformer
+    implementation libs.androidx.media3.effect
+    implementation libs.androidx.media3.session
     implementation libs.androidx.media3.ui
 
     testImplementation libs.junit
+    testImplementation libs.robolectric
+    testImplementation libs.turbine
+    testImplementation libs.kotlinx.coroutines.test
+    testImplementation libs.androidx.room.testing
+    testImplementation libs.androidx.compose.ui.test.junit4
     androidTestImplementation libs.androidx.junit
     androidTestImplementation libs.androidx.espresso.core
+    androidTestImplementation libs.androidx.compose.ui.test.junit4
 }

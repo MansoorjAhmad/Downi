@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>DOWNI — Grab any video. One tap. Zero clutter.</title>
+<style>
+  :root { --obsidian:#090B0D; --surface:#151A1E; --lime:#C6FF3D; --ice:#F4F7F8; --muted:#9AA5AD; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--obsidian); color:var(--ice); font:16px/1.6 system-ui,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:56px 24px 80px; }
+  .brand { display:inline-block; background:var(--lime); color:var(--obsidian); font-weight:800;
+           padding:6px 12px; border-radius:8px; letter-spacing:.08em; }
+  h1 { font-size:clamp(2rem,6vw,3rem); line-height:1.1; margin:28px 0 8px; }
+  h2 { font-size:1.1rem; margin-top:40px; color:var(--lime); letter-spacing:.06em; }
+  p { color:var(--muted); }
+  a.button { display:inline-block; margin-top:24px; background:var(--lime); color:var(--obsidian);
+             font-weight:700; text-decoration:none; padding:14px 22px; border-radius:12px; }
+  a.button:focus-visible, a:focus-visible { outline:3px solid var(--lime); outline-offset:3px; }
+  ul { padding-left:20px; color:var(--muted); }
+  li { margin:8px 0; }
+  code { background:var(--surface); padding:2px 6px; border-radius:4px; color:var(--ice); }
+  footer { margin-top:56px; border-top:1px solid var(--surface); padding-top:20px; color:var(--muted); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <span class="brand">DOWNI</span>
+  <h1>Grab any video.<br>One tap. Zero clutter.</h1>
+  <p>A private, on-device downloader for Android. Copy a link, share a link, or use the Quick Settings tile — the file lands in your gallery, watermark-free.</p>
+  <a class="button" href="https://github.com/MansoorjAhmad/Downi/releases/latest">Grab the APK</a>
+
+  <h2>WHY DOWNI</h2>
+  <ul>
+    <li><strong>No account, no cookies, no server.</strong> Extraction runs on your phone.</li>
+    <li><strong>It says what actually happened.</strong> Failures carry a real cause — not "your video is broken".</li>
+    <li><strong>One tap from anywhere.</strong> Clipboard banner, share sheet, Quick Settings tile.</li>
+    <li><strong>Free, forever.</strong> No ads, no paywall, no telemetry.</li>
+  </ul>
+
+  <h2>INSTALL &amp; VERIFY</h2>
+  <p>Android 7.0+ required. Install the signed APK from GitHub and allow your file manager to install unknown apps. Since v4.1, the in-app updater will only install an APK whose <code>SHA-256</code> matches the published release checksum and whose signing certificate matches DOWNI's release key.</p>
+  <p>Verify before installing:</p>
+  <p><code>Get-FileHash -Algorithm SHA256 DOWNI-v4.1.0-release.apk</code></p>
+  <p>The expected hash is printed in the release notes. The signing certificate fingerprint is <code>43:11:31:73:1D:7B:26:DA:DD:6D:C6:FF:A3:EF:33:78:53:F3:0A:63:DE:CB:B8:63:BC:EC:2A:61:BB:07:85:E5</code>.</p>
+
+  <h2>PRIVACY</h2>
+  <p>No analytics SDK, no crash upload, no tracking, no accounts. An optional local diagnostics log is off by default and never leaves the device.</p>
+
+  <footer>
+    For personal use only. Save only content you are allowed to keep, and respect each platform's terms.
+    Built different. Designed to last.
+  </footer>
+</main>
+</body>
+</html>

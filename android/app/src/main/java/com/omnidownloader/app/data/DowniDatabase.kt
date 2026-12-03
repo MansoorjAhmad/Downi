@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 enum class JobStatus {
@@ -77,6 +79,12 @@ interface DownloadJobDao {
     @Query("SELECT * FROM download_jobs WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): DownloadJobEntity?
 
+    @Query(
+        "SELECT * FROM download_jobs WHERE url = :url " +
+            "AND status IN ('QUEUED', 'RUNNING', 'MERGING', 'SHIELDING', 'SAVING') LIMIT 1"
+    )
+    suspend fun getActiveByUrl(url: String): DownloadJobEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(job: DownloadJobEntity)
 
@@ -85,6 +93,9 @@ interface DownloadJobDao {
 
     @Query("DELETE FROM download_jobs WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')")
     suspend fun clearTerminal()
+
+    @Query("DELETE FROM download_jobs WHERE status IN ('FAILED', 'CANCELLED')")
+    suspend fun clearFailedAndCancelled()
 
     @Query("SELECT * FROM download_jobs WHERE status = 'QUEUED' ORDER BY createdAt ASC")
     suspend fun getQueuedJobs(): List<DownloadJobEntity>
@@ -103,13 +114,28 @@ interface DownloadJobDao {
     suspend fun markAllCancelled(now: Long = System.currentTimeMillis())
 }
 
-@Database(entities = [DownloadJobEntity::class], version = 2, exportSchema = false)
+@Database(entities = [DownloadJobEntity::class], version = 2, exportSchema = true)
 abstract class DowniDatabase : RoomDatabase() {
     abstract fun downloadJobDao(): DownloadJobDao
 
     companion object {
+        /**
+         * The Room database first shipped in v4.0.0 at version 2; there is no
+         * externally distributed version 1. This no-op exists only so a stray
+         * internal v1 build can still open without losing its rows.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Identical schema - nothing to change. Never drop tables here.
+            }
+        }
+
         @Volatile
         private var instance: DowniDatabase? = null
+
+        internal fun installForTests(testDb: DowniDatabase?) {
+            instance = testDb
+        }
 
         fun get(context: Context): DowniDatabase =
             instance ?: synchronized(this) {
@@ -117,7 +143,7 @@ abstract class DowniDatabase : RoomDatabase() {
                     context.applicationContext,
                     DowniDatabase::class.java,
                     "downi.db"
-                ).fallbackToDestructiveMigration()
+                ).addMigrations(MIGRATION_1_2)
                     .build()
                     .also { instance = it }
             }

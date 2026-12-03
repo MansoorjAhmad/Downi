@@ -3,10 +3,11 @@ package com.omnidownloader.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,15 +66,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.chaquo.python.Python
 import com.omnidownloader.app.data.DownloadJobEntity
+import com.omnidownloader.app.data.LocalMetrics
 import com.omnidownloader.app.ui.DowniViewModel
 import com.omnidownloader.app.ui.components.DowniBottomBar
 import com.omnidownloader.app.ui.components.DowniNavTab
+import com.omnidownloader.app.ui.components.FullScreenVaultPlayer
 import com.omnidownloader.app.ui.components.InspectorModalHost
+import com.omnidownloader.app.ui.components.OnboardingOverlay
+import com.omnidownloader.app.ui.components.StartupPermissionsOverlay
 import com.omnidownloader.app.ui.components.StatusPill
-import com.omnidownloader.app.ui.components.VaultPlayerSheet
 import com.omnidownloader.app.ui.screens.GrabScreen
 import com.omnidownloader.app.ui.screens.HistoryScreen
 import com.omnidownloader.app.ui.screens.QueueScreen
@@ -88,19 +95,19 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private val viewModel: DowniViewModel by viewModels()
-    private val openQueueSignal = MutableStateFlow(0)
-
-    @Volatile
-    private var engineWarm = false
+    private val openTabSignal = MutableStateFlow(0 to 0) // (seq, tabIndex)
+    private val pipModeFlow = MutableStateFlow(false)
+    private var tabSignalSeq = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        LocalMetrics.init(applicationContext)
+        val coldStartStartedAt = System.currentTimeMillis()
         val splash = installSplashScreen()
         splash.setOnExitAnimationListener { provider ->
             try {
                 provider.remove()
             } catch (_: Exception) {
             }
-            Handler(Looper.getMainLooper()).postDelayed(::warmUpEngine, 400L)
         }
 
         enableEdgeToEdge(
@@ -108,18 +115,24 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(DowniPalette.ObsidianHex)
         )
         super.onCreate(savedInstanceState)
-        Handler(Looper.getMainLooper()).postDelayed(::warmUpEngine, 2000L)
 
         val startInQueue = intent?.getBooleanExtra("openQueue", false) == true
+        val initialTab = intent?.getIntExtra("startTab", if (startInQueue) 1 else 0)
+            ?.coerceIn(0, 3) ?: if (startInQueue) 1 else 0
 
         setContent {
             DowniTheme {
                 DowniAppShell(
                     viewModel = viewModel,
-                    initialTab = if (startInQueue) 1 else 0,
-                    openQueueSignal = openQueueSignal
+                    initialTab = initialTab,
+                    openTabSignal = openTabSignal,
+                    pipModeFlow = pipModeFlow,
+                    coldStartStartedAt = coldStartStartedAt
                 )
             }
+        }
+        if (intent?.getBooleanExtra("autoPaste", false) == true) {
+            viewModel.refreshClipboard()
         }
     }
 
@@ -135,27 +148,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipModeFlow.value = isInPictureInPictureMode
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra("openQueue", false)) {
-            openQueueSignal.value += 1
+        val hasStartTab = intent.hasExtra("startTab")
+        val openQueue = intent.getBooleanExtra("openQueue", false)
+        if (hasStartTab || openQueue) {
+            val targetTab = intent.getIntExtra("startTab", if (openQueue) 1 else 0).coerceIn(0, 3)
+            tabSignalSeq += 1
+            openTabSignal.value = tabSignalSeq to targetTab
+        }
+        if (intent.getBooleanExtra("autoPaste", false)) {
+            viewModel.refreshClipboard()
         }
     }
 
-    private fun warmUpEngine() {
-        synchronized(this) {
-            if (engineWarm) return
-            engineWarm = true
-        }
-        Thread({
-            try {
-                DowniNativeUtils.ensurePythonStarted(applicationContext)
-                Python.getInstance().getModule("downloader").callAttr("engine_info")
-            } catch (_: Exception) {
-            }
-        }, "downi-engine-warmup").start()
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -163,7 +178,9 @@ class MainActivity : ComponentActivity() {
 private fun DowniAppShell(
     viewModel: DowniViewModel,
     initialTab: Int,
-    openQueueSignal: MutableStateFlow<Int>
+    openTabSignal: MutableStateFlow<Pair<Int, Int>>,
+    pipModeFlow: MutableStateFlow<Boolean>,
+    coldStartStartedAt: Long
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -172,10 +189,11 @@ private fun DowniAppShell(
     val hazeState = remember { HazeState() }
     var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
     var playerItem by remember { mutableStateOf<DownloadJobEntity?>(null) }
-    val queueTrigger by openQueueSignal.collectAsStateWithLifecycle()
+    val tabTrigger by openTabSignal.collectAsStateWithLifecycle()
+    val isInPipMode by pipModeFlow.collectAsStateWithLifecycle()
 
-    LaunchedEffect(queueTrigger) {
-        if (queueTrigger > 0) selectedTab = 1
+    LaunchedEffect(tabTrigger) {
+        if (tabTrigger.first > 0) selectedTab = tabTrigger.second
     }
 
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
@@ -190,6 +208,7 @@ private fun DowniAppShell(
     val diagChecks by viewModel.diagChecks.collectAsStateWithLifecycle()
     val diagRunning by viewModel.diagRunning.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val enginePackStatus by viewModel.enginePackStatus.collectAsStateWithLifecycle()
 
     val activeCount = jobs.count { it.status.isActive }
 
@@ -226,6 +245,13 @@ private fun DowniAppShell(
     }
 
     LaunchedEffect(Unit) {
+        // C2a: let the system measure a real "fully drawn" cold start, and
+        // record it locally only if the user opted in.
+        (context as? android.app.Activity)?.reportFullyDrawn()
+        LocalMetrics.record(
+            "cold_start_ms",
+            (System.currentTimeMillis() - coldStartStartedAt).toString()
+        )
         viewModel.refreshClipboard()
     }
 
@@ -273,7 +299,7 @@ private fun DowniAppShell(
                         Text("DOWNI", fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.width(DowniSpacing.md))
                         StatusPill(
-                            text = if (engineInfo != null) "ENGINE READY" else "WARMING",
+                            text = if (engineInfo != null) "ENGINE READY" else "ON DEMAND",
                             color = if (engineInfo != null) DowniPalette.Success else DowniPalette.Amber,
                             background = if (engineInfo != null) DowniPalette.SuccessDim else DowniPalette.AmberDim,
                             showDot = true
@@ -304,6 +330,8 @@ private fun DowniAppShell(
                     if (idx != selectedTab) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         selectedTab = idx
+                        // Settings shows the engine version - load it on demand.
+                        if (idx == 3) viewModel.ensureEngineInfo()
                     }
                 }
             )
@@ -371,6 +399,14 @@ private fun DowniAppShell(
                             viewModel.grabQuick(failed.url)
                             showFeedback("Retrying download")
                         },
+                        onRetryAllFailed = {
+                            ensureNotificationPermission()
+                            viewModel.retryAllFailed()
+                        },
+                        onClearFailed = {
+                            viewModel.clearFailedAndCancelled()
+                            showFeedback("Cleared failed & cancelled items")
+                        },
                         onDismissJob = viewModel::deleteHistoryItem,
                         bottomContentPadding = bottomDockClearance
                     )
@@ -382,6 +418,12 @@ private fun DowniAppShell(
                                 ?: run { viewModel.openSavedMedia(uri, mime); null }
                         },
                         onShareMedia = viewModel::shareSavedMedia,
+                        onReGrab = { url ->
+                            ensureNotificationPermission()
+                            viewModel.grabQuick(url)
+                            selectedTab = 1
+                            showFeedback("Re-grabbing to Queue")
+                        },
                         onDeleteItem = { id ->
                             viewModel.deleteHistoryItem(id)
                             showFeedback("Removed from Vault")
@@ -395,10 +437,14 @@ private fun DowniAppShell(
 
                     3 -> SettingsScreen(
                         settings = settings,
+                        metricsOptIn = settings.metricsOptIn,
+                        onToggleMetrics = viewModel::setMetricsOptIn,
+                        onCopyMetrics = viewModel::copyLocalMetrics,
                         engineInfo = engineInfo,
                         diagChecks = diagChecks,
                         diagRunning = diagRunning,
                         updateState = updateState,
+                        enginePackStatus = enginePackStatus,
                         onToggleAutoUnique = viewModel::setAutoUnique,
                         onSelectShieldTier = viewModel::setShieldTier,
                         onToggleClipboard = viewModel::setClipboardDetect,
@@ -422,6 +468,7 @@ private fun DowniAppShell(
                             showFeedback("Copied $ver")
                         },
                         onCheckUpdates = viewModel::checkUpdates,
+                        onCheckEnginePack = viewModel::checkEnginePack,
                         onDownloadUpdate = viewModel::downloadUpdate,
                         bottomContentPadding = bottomDockClearance
                     )
@@ -434,10 +481,25 @@ private fun DowniAppShell(
         loadingMorePlaylist = loadingMorePlaylist,
         onDismiss = viewModel::dismissInspector,
         onLoadMorePlaylist = viewModel::loadMorePlaylist,
-        onGrabFormat = { info, fmt, subs, lang ->
+        onRetryInspect = { viewModel.inspectUrl() },
+        onGrabBestAnyway = {
+            ensureNotificationPermission()
+            viewModel.dismissInspector()
+            viewModel.grabQuick()
+        },
+        onGrabFormat = { info, fmt, subs, lang, editOpts ->
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             ensureNotificationPermission()
-            viewModel.grabFromInspector(info.url, info.title, info.thumbnail, info.platform, fmt, subs, lang)
+            viewModel.grabFromInspector(
+                url = info.url,
+                title = info.title,
+                thumbnailUrl = info.thumbnail,
+                platform = info.platform,
+                formatId = fmt,
+                subtitles = subs,
+                subLang = lang,
+                editOptions = editOpts
+            )
             showFeedback("Grab started")
         },
         onGrabBatch = { urls, fmt ->
@@ -448,21 +510,81 @@ private fun DowniAppShell(
         }
     )
 
-    VaultPlayerSheet(
-        item = playerItem,
-        actionBusy = vaultActionBusy,
-        onDismiss = { playerItem = null },
-        onShare = viewModel::shareSavedMedia,
-        onOpenExternal = viewModel::openSavedMedia,
-        onRerunShield = { item, tier ->
-            viewModel.rerunVaultShield(item, tier) { msg ->
-                showFeedback(msg)
+    playerItem?.let { activeItem ->
+        FullScreenVaultPlayer(
+            item = activeItem,
+            actionBusy = vaultActionBusy,
+            isInPipMode = isInPipMode,
+            onDismiss = { playerItem = null },
+            onShare = viewModel::shareSavedMedia,
+            onOpenExternal = viewModel::openSavedMedia,
+            onRerunShield = { item, tier ->
+                viewModel.rerunVaultShield(item, tier) { msg ->
+                    showFeedback(msg)
+                }
+            },
+            onExtractAudio = { item ->
+                viewModel.extractVaultAudio(item) { msg ->
+                    showFeedback(msg)
+                }
             }
-        },
-        onExtractAudio = { item ->
-            viewModel.extractVaultAudio(item) { msg ->
-                showFeedback(msg)
+        )
+    }
+
+    if (settings.loaded && !settings.onboardingDismissed && playerItem == null) {
+        OnboardingOverlay(
+            onDismiss = { viewModel.setOnboardingDismissed(true) }
+        )
+    } else if (
+        settings.loaded &&
+        settings.lastSeenVersionCode < BuildConfig.VERSION_CODE &&
+        playerItem == null
+    ) {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        fun hasNotifPermission(): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+        fun hasInstallPermission(): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                context.packageManager.canRequestPackageInstalls()
+
+        var notificationsGranted by remember { mutableStateOf(hasNotifPermission()) }
+        var canInstallUpdates by remember { mutableStateOf(hasInstallPermission()) }
+
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    notificationsGranted = hasNotifPermission()
+                    canInstallUpdates = hasInstallPermission()
+                }
             }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
-    )
+
+        StartupPermissionsOverlay(
+            versionName = BuildConfig.VERSION_NAME,
+            isUpdate = settings.onboardingDismissed && settings.lastSeenVersionCode in 0 until BuildConfig.VERSION_CODE,
+            notificationsGranted = notificationsGranted,
+            canInstallUpdates = canInstallUpdates,
+            onRequestNotifications = {
+                ensureNotificationPermission()
+                viewModel.setLastSeenVersionCode(BuildConfig.VERSION_CODE)
+            },
+            onOpenInstallPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+            onDismiss = { viewModel.setLastSeenVersionCode(BuildConfig.VERSION_CODE) }
+        )
+    }
 }

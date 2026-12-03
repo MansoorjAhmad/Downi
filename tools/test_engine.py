@@ -1050,6 +1050,81 @@ class TestStage3Features(unittest.TestCase):
         self.assertEqual(langs[0], 'en')
 
 
+class TestNoJsRuntimePolicy(unittest.TestCase):
+    """YouTube must work with NO JS runtime - Chaquopy cannot spawn one."""
+
+    def test_client_fallback_needs_no_js_runtime(self):
+        base = {'quiet': True, **downloader._NO_JS_RUNTIME}
+        retry = downloader._youtube_client_retry_opts(base)
+        self.assertEqual(retry['js_runtimes'], {})
+        self.assertEqual(
+            retry['extractor_args']['youtube']['player_client'],
+            ['tv_embedded', 'web_safari'],
+        )
+
+    def test_download_403_on_youtube_uses_client_fallback(self):
+        attempts = []
+
+        class _FakeYdl:
+            def __init__(self, opts):
+                attempts.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=True):
+                if len(attempts) == 1:
+                    raise RuntimeError('HTTP Error 403: Forbidden')
+                return {'title': 'Recovered', 'ext': 'mp4'}
+
+            def prepare_filename(self, res):
+                return '/tmp/recovered.mp4'
+
+        with patch.object(downloader, 'YoutubeDL', _FakeYdl), patch('time.sleep'):
+            res, path = downloader._run_ydl_with_fragment_fallback(
+                {'quiet': True, 'concurrent_fragment_downloads': 3, **downloader._NO_JS_RUNTIME},
+                'https://www.youtube.com/watch?v=abc',
+            )
+
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0]['concurrent_fragment_downloads'], 3)
+        self.assertNotIn('extractor_args', attempts[0])
+        self.assertEqual(attempts[1]['concurrent_fragment_downloads'], 1)
+        self.assertEqual(
+            attempts[1]['extractor_args']['youtube']['player_client'],
+            ['tv_embedded', 'web_safari'],
+        )
+        self.assertEqual(path, '/tmp/recovered.mp4')
+
+    def test_rate_limit_still_never_triggers_client_fallback(self):
+        attempts = []
+
+        class _RateLimitedYdl:
+            def __init__(self, opts):
+                attempts.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=True):
+                raise RuntimeError('HTTP Error 429: Too Many Requests')
+
+        with patch.object(downloader, 'YoutubeDL', _RateLimitedYdl), patch('time.sleep'):
+            with self.assertRaises(RuntimeError):
+                downloader._run_ydl_with_fragment_fallback(
+                    {'quiet': True, 'concurrent_fragment_downloads': 3, **downloader._NO_JS_RUNTIME},
+                    'https://www.youtube.com/watch?v=abc',
+                )
+
+        self.assertEqual(len(attempts), 1)
+
+
 if __name__ == '__main__':
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=2).run(suite)

@@ -96,7 +96,7 @@ def _ydl_opts(**extra):
         'quiet': True,
         'no_warnings': True,
         'ca_certs': certifi.where(),
-        'js_runtimes': {},
+        **_NO_JS_RUNTIME,
         # There is no ffmpeg on this device, and yt-dlp must be told so in
         # the one way it understands: a location that does not exist. It then
         # reports "Continuing without ffmpeg" and NEVER probes for the binary.
@@ -117,6 +117,34 @@ def _ydl_opts(**extra):
     opts.update(extra)
     return opts
 
+
+# JS runtime policy - single source of truth for every yt-dlp call in this file.
+#
+# yt-dlp's JS runtimes (deno / node / bun / qjs) are all EXTERNAL EXECUTABLES:
+# yt_dlp.utils._jsruntime detects them by spawning "exe --version". Chaquopy
+# cannot spawn a process on Android - the app died with SIGSEGV inside
+# _posixsubprocess the first time the nightly touched a YouTube link. There is
+# no in-process JS runtime to bundle, so enabling one is not an option here.
+#
+# We therefore keep js_runtimes empty everywhere and handle YouTube's bot gate
+# with the tv_embedded / web_safari player clients, which do not need a JS
+# challenge. Every options dict uses **_NO_JS_RUNTIME so this policy cannot
+# drift between inspect, download, playlist and diagnostics.
+_NO_JS_RUNTIME = {'js_runtimes': {}}
+
+_YOUTUBE_BOT_TOKENS = ('403', 'sign in to confirm', 'not a bot', 'bot check')
+
+
+def _youtube_client_retry_opts(base_opts):
+    """Options for the one surgical YouTube retry that needs no JS runtime."""
+    retry_opts = dict(base_opts)
+    retry_opts['extractor_args'] = {'youtube': {'player_client': ['tv_embedded', 'web_safari']}}
+    return retry_opts
+
+
+def _youtube_needs_client_fallback(message):
+    """True when the site said "bot gate" rather than "fragment throttled"."""
+    return any(token in str(message or '').lower() for token in _YOUTUBE_BOT_TOKENS)
 
 
 def _safe_name(value, uploader=None):
@@ -502,10 +530,8 @@ def _extract_info_fast(base_opts, url, platform=None, download=False):
     except Exception as exc:
         msg = str(exc).lower()
         # Surgical YouTube fallback on 403 / bot-check only (never forced globally)
-        if plat == 'youtube' and any(tok in msg for tok in ('403', 'sign in to confirm', 'not a bot')):
-            retry_opts = dict(base_opts)
-            retry_opts['extractor_args'] = {'youtube': {'player_client': ['tv_embedded', 'web_safari']}}
-            with YoutubeDL(retry_opts) as ydl:
+        if plat == 'youtube' and _youtube_needs_client_fallback(msg):
+            with YoutubeDL(_youtube_client_retry_opts(base_opts)) as ydl:
                 return ydl.extract_info(url, download=download)
         # Instagram public /embed/captioned/ fallback on anonymous rate-limit/login wall/photo-only post
         if plat == 'instagram' and not download and (
@@ -540,6 +566,11 @@ def _run_ydl_with_fragment_fallback(opts, url, info=None, progress_listener=None
     A 429/rate limit is raised immediately: a retry is another request, and the
     site has already said no.
     """
+    # Inspect already had a surgical YouTube client fallback; the plain
+    # download path did not. A 403/bot gate is not fragment throttling:
+    # sleeping 1.5 s and asking the same client again cannot help. Try the
+    # no-JS client set once, then fall through to the fragment retry.
+    client_fallback_used = False
     for frag_count in (3, 1):
         if _is_cancelled(progress_listener):
             _fail("Download cancelled.", cause='cancelled')
@@ -562,6 +593,12 @@ def _run_ydl_with_fragment_fallback(opts, url, info=None, progress_listener=None
             # which is the opposite of what the site asked for.
             if frag_count == 3 and _is_rate_limit_message(msg):
                 raise
+            if (frag_count == 3 and not client_fallback_used
+                    and _detect_platform(url) == 'youtube'
+                    and _youtube_needs_client_fallback(msg)):
+                client_fallback_used = True
+                opts = _youtube_client_retry_opts(opts)
+                continue
             is_fragment_throttle = any(tok in msg for tok in ('403', 'forbidden'))
             if frag_count == 3 and is_fragment_throttle:
                 time.sleep(1.5)
@@ -736,7 +773,7 @@ def _download_split(url, target_dir, max_height=1080, progress_listener=None,
     base = {
         'quiet': True,
         'no_warnings': True,
-        'js_runtimes': {},
+        **_NO_JS_RUNTIME,
         'ffmpeg_location': '/nonexistent/downi-no-ffmpeg',
         'noplaylist': True,
         'ca_certs': certifi.where(),
@@ -1363,7 +1400,7 @@ def inspect(url, sdk_int=34):
     options = {
         'quiet': True,
         'no_warnings': True,
-        'js_runtimes': {},
+        **_NO_JS_RUNTIME,
         'ffmpeg_location': '/nonexistent/downi-no-ffmpeg',
         'skip_download': True,
         'noplaylist': True,
@@ -1535,7 +1572,7 @@ def _download_lanes(url, target_dir, format_id='best', progress_listener=None, s
     options = {
         'quiet': True,
         'no_warnings': True,
-        'js_runtimes': {},
+        **_NO_JS_RUNTIME,
         'ffmpeg_location': '/nonexistent/downi-no-ffmpeg',
         'noplaylist': True,
         'ca_certs': certifi.where(),
@@ -1681,6 +1718,9 @@ def engine_info():
         'engine': 'DOWNI Pure Core (Chaquopy 3.11 + yt-dlp)',
         'yt_dlp_version': yt_dlp.version.__version__,
         'python': platform.python_version(),
+        # Honest, not a fake health badge: no JS runtime can exist on-device.
+        'js_runtime': 'none (by design - subprocess JS runtimes crash Chaquopy)',
+        'youtube_client_fallback': 'tv_embedded / web_safari',
     })
 
 
@@ -1698,7 +1738,7 @@ def playlist_inspect(url, offset=0, limit=50, max_items=None):
     opts = {
         'quiet': True,
         'no_warnings': True,
-        'js_runtimes': {},
+        **_NO_JS_RUNTIME,
         'ffmpeg_location': '/nonexistent/downi-no-ffmpeg',
         'skip_download': True,
         'extract_flat': 'in_playlist',
@@ -1861,7 +1901,7 @@ def _diag_yt_range(timeout=6.0):
     opts = {
         'quiet': True,
         'no_warnings': True,
-        'js_runtimes': {},
+        **_NO_JS_RUNTIME,
         'ffmpeg_location': '/nonexistent/downi-no-ffmpeg',
         'skip_download': True,
         'noplaylist': True,

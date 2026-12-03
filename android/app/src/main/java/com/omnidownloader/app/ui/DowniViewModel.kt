@@ -15,13 +15,15 @@ import com.omnidownloader.app.EngineError
 import com.omnidownloader.app.MediaStoreSaver
 import com.omnidownloader.app.data.AppSettings
 import com.omnidownloader.app.data.DownloadJobEntity
+import com.omnidownloader.app.data.LocalMetrics
 import com.omnidownloader.app.data.SettingsRepository
+import com.omnidownloader.app.engine.CreatorEditOptions
 import com.omnidownloader.app.engine.DiagCheck
 import com.omnidownloader.app.engine.DownloadCoordinator
 import com.omnidownloader.app.engine.EngineInfo
+import com.omnidownloader.app.engine.EnginePackManager
 import com.omnidownloader.app.engine.InspectResult
 import com.omnidownloader.app.engine.PlaylistInspectResult
-import com.omnidownloader.app.engine.PythonEngine
 import com.omnidownloader.app.engine.VaultProcessor
 import com.omnidownloader.app.updater.AppUpdater
 import com.omnidownloader.app.updater.ReleaseInfo
@@ -93,6 +95,11 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
+    private val _enginePackStatus = MutableStateFlow(
+        EnginePackManager.activeVersion(ctx)?.let { "Pack v$it active" } ?: "Bundled engine active"
+    )
+    val enginePackStatus: StateFlow<String> = _enginePackStatus.asStateFlow()
+
     private val inspectCache = mutableMapOf<String, Pair<Long, InspectResult>>()
     private val inspectTtlMs = 5 * 60 * 1000L
     private val inspectTimeoutMs = 90_000L
@@ -113,9 +120,22 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.addPrimaryClipChangedListener(clipListener)
         }
+    }
+
+    private var engineInfoRequested = false
+
+    /**
+     * Q2: the Python runtime is expensive to start on Android. It must not
+     * start at app launch - only when the user actually asks for extraction.
+     * One attempt per process; a failure is retried on the next user action.
+     */
+    fun ensureEngineInfo() {
+        if (engineInfoRequested) return
+        engineInfoRequested = true
         viewModelScope.launch {
-            runCatching { PythonEngine.engineInfo(ctx) }
+            runCatching { DownloadCoordinator.currentEngine.engineInfo(ctx) }
                 .onSuccess { _engineInfo.value = it }
+                .onFailure { engineInfoRequested = false }
         }
     }
 
@@ -209,6 +229,7 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspectUrl(targetUrl: String = _urlInput.value.trim()) {
+        ensureEngineInfo()
         val clean = DowniNativeUtils.extractAndCleanUrl(targetUrl) ?: return
         val likelyPlaylist = isLikelyPlaylistUrl(clean)
 
@@ -224,7 +245,7 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 if (likelyPlaylist) {
                     val pl = withTimeout(inspectTimeoutMs) {
-                        PythonEngine.playlistInspect(ctx, clean, 0, 50)
+                        DownloadCoordinator.currentEngine.playlistInspect(ctx, clean, 0, 50)
                     }
                     if (pl.items.isNotEmpty()) {
                         _inspectState.value = InspectUiState.PlaylistReady(pl, clean)
@@ -232,11 +253,11 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val res = withTimeout(inspectTimeoutMs) {
-                    PythonEngine.inspect(ctx, clean)
+                    DownloadCoordinator.currentEngine.inspect(ctx, clean)
                 }
                 if (res.isPlaylist) {
                     val pl = withTimeout(inspectTimeoutMs) {
-                        PythonEngine.playlistInspect(ctx, clean, 0, 50)
+                        DownloadCoordinator.currentEngine.playlistInspect(ctx, clean, 0, 50)
                     }
                     _inspectState.value = InspectUiState.PlaylistReady(pl, clean)
                 } else {
@@ -260,7 +281,7 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching {
                 withTimeout(inspectTimeoutMs) {
-                    PythonEngine.playlistInspect(ctx, current.sourceUrl, current.result.nextOffset, 50)
+                    DownloadCoordinator.currentEngine.playlistInspect(ctx, current.sourceUrl, current.result.nextOffset, 50)
                 }
             }.onSuccess { next ->
                 val merged = current.result.copy(
@@ -288,6 +309,7 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun grabQuick(url: String = _urlInput.value.trim()) {
+        ensureEngineInfo()
         val clean = DowniNativeUtils.extractAndCleanUrl(url) ?: return
         val platform = detectPlatform(clean).lowercase()
         val quality = settings.value.qualityForPlatform(platform)
@@ -308,8 +330,10 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
         platform: String,
         formatId: String,
         subtitles: Boolean,
-        subLang: String
+        subLang: String,
+        editOptions: CreatorEditOptions = CreatorEditOptions()
     ) {
+        ensureEngineInfo()
         viewModelScope.launch {
             settingsRepo.rememberPlatformQuality(platform, formatId)
         }
@@ -321,13 +345,63 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
             thumbnailUrl = thumbnailUrl,
             platform = platform,
             subtitles = subtitles,
-            subLang = subLang
+            subLang = subLang,
+            editOptions = editOptions
         )
         _inspectState.value = InspectUiState.Idle
         Toast.makeText(ctx, "Grab started", Toast.LENGTH_SHORT).show()
     }
 
+    fun retryAllFailed() {
+        val failed = jobs.value.filter { it.status == com.omnidownloader.app.data.JobStatus.FAILED }
+        if (failed.isEmpty()) return
+        ensureEngineInfo()
+        failed.forEach { job ->
+            DownloadCoordinator.deleteHistoryItem(ctx, job.id)
+            DownloadCoordinator.enqueue(
+                context = ctx,
+                url = job.url,
+                formatId = job.formatId,
+                title = job.title,
+                thumbnailUrl = job.thumbnailUrl,
+                platform = job.platform
+            )
+        }
+        Toast.makeText(ctx, "Retrying ${failed.size} failed downloads", Toast.LENGTH_SHORT).show()
+    }
+
+    fun setOnboardingDismissed(dismissed: Boolean) {
+        viewModelScope.launch { settingsRepo.setOnboardingDismissed(dismissed) }
+    }
+
+    fun setLastSeenVersionCode(versionCode: Int) {
+        viewModelScope.launch { settingsRepo.setLastSeenVersionCode(versionCode) }
+    }
+
+    fun checkEnginePack() {
+        _enginePackStatus.value = "Checking engine packs…"
+        viewModelScope.launch {
+            runCatching { EnginePackManager.fetchManifest() }
+                .onSuccess { manifest ->
+                    if (manifest == null) {
+                        val active = EnginePackManager.activeVersion(ctx)
+                        _enginePackStatus.value = active?.let { "Pack v$it up to date" } ?: "Bundled engine up to date"
+                    } else if (manifest.version == EnginePackManager.activeVersion(ctx)) {
+                        _enginePackStatus.value = "Pack v${manifest.version} active"
+                    } else {
+                        _enginePackStatus.value = "Pack v${manifest.version} available (${manifest.asset})"
+                    }
+                }
+                .onFailure {
+                    _enginePackStatus.value = "Engine pack check failed: ${it.message ?: "offline"}"
+                }
+        }
+    }
+
+    fun clearFailedAndCancelled() = DownloadCoordinator.clearFailedAndCancelled(ctx)
+
     fun grabBatch(urls: List<String>, formatId: String = settings.value.oneTapQuality) {
+        ensureEngineInfo()
         urls.forEach { url ->
             DownloadCoordinator.enqueue(
                 context = ctx,
@@ -407,6 +481,21 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMetricsOptIn(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setMetricsOptIn(enabled) }
+    }
+
+    fun copyLocalMetrics() {
+        viewModelScope.launch {
+            val text = LocalMetrics.read()
+            if (text.isBlank()) {
+                Toast.makeText(ctx, "No local metrics recorded yet", Toast.LENGTH_SHORT).show()
+            } else {
+                copyText("DOWNI metrics", text)
+            }
+        }
+    }
+
     fun setAutoUnique(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setAutoUnique(enabled) }
     }
@@ -447,7 +536,7 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCache() {
         viewModelScope.launch {
             inspectCache.clear()
-            PythonEngine.clearCaches()
+            DownloadCoordinator.currentEngine.clearCaches()
             val freed = withContext(Dispatchers.IO) {
                 deleteDir(File(ctx.cacheDir, "DowniEngine"))
             }
@@ -456,10 +545,11 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runDiagnostics() {
+        ensureEngineInfo()
         if (_diagRunning.value) return
         _diagRunning.value = true
         viewModelScope.launch {
-            runCatching { PythonEngine.diagnose(ctx) }
+            runCatching { DownloadCoordinator.currentEngine.diagnose(ctx) }
                 .onSuccess { _diagChecks.value = it }
                 .onFailure {
                     _diagChecks.value = listOf(DiagCheck("Engine", false, it.message ?: "Failed"))
@@ -486,10 +576,11 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadUpdate(apkUrl: String) {
+        val expectedSha256 = (_updateState.value as? UpdateUiState.Available)?.release?.expectedSha256
         _updateState.value = UpdateUiState.Downloading(0)
         viewModelScope.launch {
             runCatching {
-                AppUpdater.downloadAndInstall(ctx, apkUrl) { pct ->
+                AppUpdater.downloadAndInstall(ctx, apkUrl, expectedSha256) { pct ->
                     _updateState.value = UpdateUiState.Downloading(pct)
                 }
             }.onSuccess { ok ->

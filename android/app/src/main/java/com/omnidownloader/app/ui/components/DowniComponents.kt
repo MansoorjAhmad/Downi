@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,9 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,11 +88,24 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeChild
 
+/** Q7: every icon-only control must offer at least a 48dp touch target. */
+fun Modifier.accessibleTapTarget(): Modifier =
+    this.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+
 fun Modifier.pressScale(enabled: Boolean = true): Modifier = composed {
     var pressed by remember { mutableStateOf(false) }
+    // This Compose version has no LocalReduceMotion; read the platform setting
+    // directly (ANIMATOR_DURATION_SCALE == 0 means the user asked for less motion).
+    val reduceMotion = runCatching {
+        android.provider.Settings.Global.getFloat(
+            LocalContext.current.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.98f else 1f,
-        animationSpec = tween(durationMillis = 150),
+        targetValue = if (pressed && enabled && !reduceMotion) 0.98f else 1f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150),
         label = "pressScale"
     )
     this
@@ -480,7 +497,16 @@ fun DowniBottomBar(
                                     scaleX = pressScaleFactor
                                     scaleY = pressScaleFactor
                                 }
-                                .clip(RoundedCornerShape(27.dp)),
+                                .clip(RoundedCornerShape(27.dp))
+                                // TalkBack: the bar uses a custom gesture handler, so
+                                // expose a real click action without adding a second
+                                // touch handler that would double-fire on tap.
+                                .semantics {
+                                    onClick(label = "Open ${tab.label}") {
+                                        onSelect(index)
+                                        true
+                                    }
+                                },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {

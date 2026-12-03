@@ -100,3 +100,22 @@ Enforced in CI via `ci/verify_version_parity.py`.
 
 **Status:** CLOSED — owner ruling (v4.1 plan).
 **Rule:** DOWNI remains **100% cookie-free and login-free**. Do not add user account login flows, WebView cookie harvesting, or `cookies.txt` session storage. Reliability must be achieved through per-platform pacing, adaptive cooldowns, public fallback endpoints, surgical retries, and automated `yt-dlp` updates.
+
+---
+
+## D-006 — No JavaScript runtime; YouTube works without one
+
+**Status:** CLOSED — owner ruling 2026-11-28 ("fix the issue").
+
+### The fact
+Every JS runtime yt-dlp supports — **deno, node, bun, qjs** — is an external executable that yt-dlp detects by spawning `exe --version` (`yt_dlp/utils/_jsruntime.py`). Chaquopy cannot spawn a process on Android: the app previously died with **SIGSEGV inside `_posixsubprocess`** the first time the nightly touched a YouTube link. There is no in-process JS runtime to bundle. **Enabling `js_runtimes` is therefore not a fix — it is a crash.**
+
+### The rule
+- `js_runtimes` stays **empty everywhere**. All option dicts in `downloader.py` use `**_NO_JS_RUNTIME` so the policy cannot drift between inspect, download, playlist and diagnostics.
+- YouTube reliability comes from the **surgical `tv_embedded` / `web_safari` player-client fallback** (`_youtube_client_retry_opts`), applied in both Inspect **and** the plain download path. This needs no JS challenge and no subprocess.
+- A 403/bot gate is **not** fragment throttling: switch player clients first; keep the 3→1 fragment retry for genuine throttling. **Rate limits (429) are never retried** — unchanged.
+- Do not add deno/node/bun/QuickJS executables, do not fetch remote EJS components, and do not claim an engine "health" badge here. `engine_info()` reports the runtime as `none (by design …)` — that is honest, not a defect.
+- If YouTube later breaks, the remedy is a **new pinned yt-dlp nightly** qualified by CI — never a JS runtime.
+
+### Guards
+`tools/test_engine.py::TestNoJsRuntimePolicy` pins the policy: fallback preserves empty `js_runtimes`, a YouTube 403 uses the client fallback, and a 429 still fires exactly one request.

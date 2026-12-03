@@ -7,7 +7,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
-import com.omnidownloader.app.MainActivity
+import com.omnidownloader.app.ClipboardGrabActivity
 import com.omnidownloader.app.engine.DownloadCoordinator
 
 @RequiresApi(Build.VERSION_CODES.N)
@@ -28,7 +28,7 @@ class DowniTileService : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
-        val intent = Intent(this, MainActivity::class.java).apply {
+        val intent = Intent(this, ClipboardGrabActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

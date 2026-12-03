@@ -32,6 +32,10 @@ __pycache__/
 *.pyc
 *.pyo
 
+# Local verification/build logs (Phase 5 cleanup - never tracked)
+_*.log
+build_v*.log
+
 # Android Build Outputs & Local configs
 android/.gradle/
 android/build/

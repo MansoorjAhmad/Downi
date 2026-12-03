@@ -65,6 +65,7 @@ import com.omnidownloader.app.DowniNativeUtils
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.JobStatus
 import com.omnidownloader.app.ui.components.DowniGlassCard
+import com.omnidownloader.app.ui.components.accessibleTapTarget
 import com.omnidownloader.app.ui.components.MediaThumb
 import com.omnidownloader.app.ui.components.StatusPill
 import com.omnidownloader.app.ui.components.platformAccentColor
@@ -181,7 +182,7 @@ fun GrabScreen(
                         }
                         IconButton(
                             onClick = onDismissClipboard,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.accessibleTapTarget()
                         ) {
                             Icon(
                                 Icons.Rounded.Close,
@@ -231,7 +232,7 @@ fun GrabScreen(
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (urlInput.isNotEmpty()) {
-                                IconButton(onClick = onClearUrl) {
+                                IconButton(onClick = onClearUrl, modifier = Modifier.accessibleTapTarget()) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = DowniPalette.TextSecondary)
                                 }
                             } else {
@@ -403,7 +404,7 @@ fun GrabScreen(
                             Spacer(Modifier.width(DowniSpacing.xs))
                             IconButton(
                                 onClick = { onCancelJob(job.id) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.accessibleTapTarget()
                             ) {
                                 Icon(
                                     Icons.Rounded.Close,

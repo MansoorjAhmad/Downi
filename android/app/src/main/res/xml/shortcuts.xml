@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste_grab"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_downi"
+        android:shortcutShortLabel="@string/shortcut_paste_grab">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.omnidownloader.app"
+            android:targetClass="com.omnidownloader.app.MainActivity">
+            <extra android:name="startTab" android:value="0" />
+            <extra android:name="autoPaste" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_queue"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_downi"
+        android:shortcutShortLabel="@string/shortcut_queue">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.omnidownloader.app"
+            android:targetClass="com.omnidownloader.app.MainActivity">
+            <extra android:name="openQueue" android:value="true" />
+            <extra android:name="startTab" android:value="1" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_vault"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_downi"
+        android:shortcutShortLabel="@string/shortcut_vault">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.omnidownloader.app"
+            android:targetClass="com.omnidownloader.app.MainActivity">
+            <extra android:name="startTab" android:value="2" />
+        </intent>
+    </shortcut>
+</shortcuts>

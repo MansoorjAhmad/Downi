@@ -1,5 +1,7 @@
 package com.omnidownloader.app.ui.screens
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -33,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -46,29 +50,47 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.File
 import com.omnidownloader.app.DowniNativeUtils
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.JobStatus
 import com.omnidownloader.app.ui.components.DowniFilterChip
 import com.omnidownloader.app.ui.components.DowniGlassCard
+import com.omnidownloader.app.ui.components.accessibleTapTarget
 import com.omnidownloader.app.ui.components.MediaThumb
 import com.omnidownloader.app.ui.components.StatusPill
 import com.omnidownloader.app.ui.components.pressScale
 import com.omnidownloader.app.ui.theme.DowniPalette
 import com.omnidownloader.app.ui.theme.DowniSpacing
 
+fun isMediaUriPresent(context: Context, uriString: String): Boolean {
+    if (uriString.isBlank()) return false
+    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+    if (uri.scheme.equals("file", ignoreCase = true)) {
+        return uri.path?.let { File(it).exists() } ?: false
+    }
+    return runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+    }.getOrDefault(false)
+}
+
 @Composable
 fun HistoryScreen(
     jobs: List<DownloadJobEntity>,
     onOpenMedia: (String, String) -> Unit,
     onShareMedia: (String, String) -> Unit,
+    onReGrab: (String) -> Unit = {},
     onDeleteItem: (String) -> Unit,
     onClearAll: () -> Unit,
+    mediaExistsChecker: (Context, String) -> Boolean = ::isMediaUriPresent,
     bottomContentPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
     var sortBySize by remember { mutableStateOf(false) }
@@ -87,6 +109,10 @@ fun HistoryScreen(
             "Videos" -> item.mimeType.startsWith("video/")
             "Audio" -> item.mimeType.startsWith("audio/")
             "Shielded" -> item.shieldMode.isNotBlank() && item.shieldMode != "skipped"
+            "YouTube" -> item.platform.equals("youtube", ignoreCase = true)
+            "Instagram" -> item.platform.equals("instagram", ignoreCase = true)
+            "TikTok" -> item.platform.equals("tiktok", ignoreCase = true)
+            "X" -> item.platform.equals("twitter", ignoreCase = true) || item.platform.equals("x", ignoreCase = true)
             else -> true
         }
         matchesQuery && matchesFilter
@@ -150,7 +176,7 @@ fun HistoryScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(DowniSpacing.sm)
                 ) {
-                    listOf("All", "Videos", "Audio", "Shielded").forEach { label ->
+                    listOf("All", "YouTube", "Instagram", "TikTok", "X", "Videos", "Audio", "Shielded").forEach { label ->
                         DowniFilterChip(
                             selected = filter == label,
                             onClick = { filter = label },
@@ -228,16 +254,57 @@ fun HistoryScreen(
             ) {
                 items(filtered, key = { it.id }) { item ->
                     val isAudio = item.mimeType.startsWith("audio/")
+                    val existsOnDisk = remember(item.id, item.mediaUri) {
+                        mediaExistsChecker(context, item.mediaUri)
+                    }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = DowniPalette.Surface,
-                        border = BorderStroke(1.dp, DowniPalette.Border),
+                        border = BorderStroke(
+                            1.dp,
+                            if (existsOnDisk) DowniPalette.Border else DowniPalette.Amber.copy(alpha = 0.45f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pressScale()
-                            .clickable { onOpenMedia(item.mediaUri, item.mimeType) }
+                            .pressScale(enabled = existsOnDisk)
+                            .then(
+                                if (existsOnDisk) Modifier.clickable { onOpenMedia(item.mediaUri, item.mimeType) }
+                                else Modifier
+                            )
                     ) {
                         Column(modifier = Modifier.padding(DowniSpacing.md)) {
+                            if (!existsOnDisk) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StatusPill(
+                                        text = "MISSING ON DEVICE",
+                                        color = DowniPalette.Amber,
+                                        background = DowniPalette.AmberDim
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(DowniSpacing.xs)) {
+                                        OutlinedButton(
+                                            onClick = { onReGrab(item.url) },
+                                            border = BorderStroke(1.dp, DowniPalette.Lime),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("btn_regrab_${item.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = DowniPalette.Lime, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Re-Grab", color = DowniPalette.Lime)
+                                        }
+                                        TextButton(
+                                            onClick = { onDeleteItem(item.id) },
+                                            modifier = Modifier.testTag("btn_remove_${item.id}")
+                                        ) {
+                                            Text("Remove", color = DowniPalette.Rose)
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(DowniSpacing.sm))
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 MediaThumb(
                                     thumbnailUrl = item.thumbnailUrl,
@@ -259,10 +326,16 @@ fun HistoryScreen(
                                         color = DowniPalette.TextSecondary
                                     )
                                 }
-                                IconButton(onClick = { onShareMedia(item.mediaUri, item.mimeType) }) {
+                                IconButton(
+                                    onClick = { onShareMedia(item.mediaUri, item.mimeType) },
+                                    modifier = Modifier.accessibleTapTarget()
+                                ) {
                                     Icon(Icons.Rounded.Share, contentDescription = "Share", tint = DowniPalette.Cyan)
                                 }
-                                IconButton(onClick = { onDeleteItem(item.id) }) {
+                                IconButton(
+                                    onClick = { onDeleteItem(item.id) },
+                                    modifier = Modifier.accessibleTapTarget()
+                                ) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = DowniPalette.TextMuted)
                                 }
                             }

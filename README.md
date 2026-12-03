@@ -72,31 +72,33 @@ Requires Android 7.0 (API 24) or newer.
 ## Build it yourself
 
 ```bash
-npm install
-npx cap sync android
-cd android && ./gradlew assembleRelease
+cd android
+./gradlew assembleRelease
 ```
 
-- `npx cap sync android` is enforced by the `preBuild` guard, so the bundled UI can never ship
-  stale.
-- `versionCode` / `versionName` live in `android/app/build.gradle`.
+- This is a **native Kotlin + Jetpack Compose** app since v4.0.0. There is no `npm`, no Capacitor
+  sync and no WebView — those instructions were removed with the old shell.
+- `versionCode` / `versionName` live in `android/app/build.gradle` (single source of truth).
 - Local release builds read `android/keystore.properties` (gitignored). CI uses the
   `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets.
-- `tools/_tabcheck.js` fails the build if a tab switch ever leaks a view or leaves two nav items
-  lit — the one regression a browser run cannot see.
+- Run the gates before tagging: `python tools/test_truth.py`, `test_titles.py`, `test_engine.py`,
+  `python ci/verify_pin_parity.py`, `verify_version_parity.py`, and
+  `cd android && ./gradlew testDebugUnitTest assembleDebug`.
 - `DEVICE_TEST.md` is the on-device matrix, and **no release ships before it passes on a real
   phone**.
+- Since Q1, every GitHub release must publish its APK's **SHA-256** — see `RELEASE_CHECKLIST.md`.
 
 ## Architecture
 
-- **Capacitor 6** for the shell, **Chaquopy** for an on-device Python engine, **yt-dlp 2026.10.10**
-  for extraction (the nightly channel — that is where a site's fixes land first). No server, no
-  account, no tracking.
+- **Kotlin + Jetpack Compose + Material 3** for the UI; **Room** for the queue, **DataStore** for
+  settings, **WorkManager** for recovery, **Media3** for the in-app player.
+- **Chaquopy Python 3.11** runs a pinned **yt-dlp nightly** on the device. No server, no account,
+  no cookies, no tracking.
 - **The engine is on the phone.** Resolution, the format cascade, the merge and the queue all run
   locally — the app only needs a network that can reach the platform.
-- **One hand-authored stylesheet** (`www/assets/css/downi.css`) is the whole design system. No CSS
-  framework, no font CDN, no third-party script — the app is self-contained and works offline.
-- **Three tabs**: Grab, Queue, Settings. The Queue shows every grab, live and finished.
+- **Zero ffmpeg**: YouTube 1080p is merged with Android's own `MediaMuxer`; the Anti-Repost Shield
+  uses `MediaExtractor` / `MediaCodec` (see `DECISIONS.md` D-003 and D-006).
+- **Four tabs**: Grab, Queue, Vault, Settings. The Queue shows every grab, live and finished.
 
 ## The brand
 

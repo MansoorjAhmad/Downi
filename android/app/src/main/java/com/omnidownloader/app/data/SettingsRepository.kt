@@ -3,6 +3,7 @@ package com.omnidownloader.app.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.omnidownloader.app.DowniNativeUtils
@@ -19,7 +20,11 @@ data class AppSettings(
     val oneTapQuality: String = "best",
     val saveTreeUri: String = "",
     val saveTreeLabel: String = "Gallery / Movies & Music",
-    val platformQualityMap: Map<String, String> = emptyMap()
+    val platformQualityMap: Map<String, String> = emptyMap(),
+    val metricsOptIn: Boolean = false,
+    val onboardingDismissed: Boolean = false,
+    val lastSeenVersionCode: Int = 0,
+    val loaded: Boolean = false
 ) {
     fun qualityForPlatform(platform: String): String {
         val key = platform.trim().lowercase()
@@ -37,6 +42,10 @@ class SettingsRepository(private val context: Context) {
         val SAVE_TREE_URI = stringPreferencesKey("save_tree_uri")
         val SAVE_TREE_LABEL = stringPreferencesKey("save_tree_label")
         val PLATFORM_QUALITY_JSON = stringPreferencesKey("platform_quality_json")
+        val COOLDOWN_UNTIL_JSON = stringPreferencesKey("cooldown_until_json")
+        val METRICS_OPT_IN = booleanPreferencesKey("metrics_opt_in")
+        val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
+        val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
     }
 
     val settings: Flow<AppSettings> = context.downiDataStore.data.map { prefs ->
@@ -47,7 +56,11 @@ class SettingsRepository(private val context: Context) {
             oneTapQuality = prefs[Keys.ONE_TAP_QUALITY] ?: "best",
             saveTreeUri = prefs[Keys.SAVE_TREE_URI] ?: "",
             saveTreeLabel = prefs[Keys.SAVE_TREE_LABEL] ?: "Gallery / Movies & Music",
-            platformQualityMap = parseMap(prefs[Keys.PLATFORM_QUALITY_JSON].orEmpty())
+            platformQualityMap = parseMap(prefs[Keys.PLATFORM_QUALITY_JSON].orEmpty()),
+            metricsOptIn = prefs[Keys.METRICS_OPT_IN] ?: false,
+            onboardingDismissed = prefs[Keys.ONBOARDING_DISMISSED] ?: false,
+            lastSeenVersionCode = prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0,
+            loaded = true
         )
     }
 
@@ -66,6 +79,40 @@ class SettingsRepository(private val context: Context) {
         map.entries.joinToString("\n") { "${it.key}=${it.value}" }
 
     suspend fun current(): AppSettings = settings.first()
+
+    /** Q5: rate-limit cooldowns survive process death. */
+    suspend fun cooldowns(): Map<String, Long> {
+        val raw = context.downiDataStore.data.first()[Keys.COOLDOWN_UNTIL_JSON].orEmpty()
+        return parseMap(raw).mapValues { (_, value) -> value.toLongOrNull() ?: 0L }
+            .filterValues { it > System.currentTimeMillis() }
+    }
+
+    suspend fun setCooldownUntil(platform: String, untilMs: Long) {
+        if (platform.isBlank()) return
+        context.downiDataStore.edit { prefs ->
+            val map = parseMap(prefs[Keys.COOLDOWN_UNTIL_JSON].orEmpty()).toMutableMap()
+            val key = platform.trim().lowercase()
+            if (untilMs <= System.currentTimeMillis()) {
+                map.remove(key)
+            } else {
+                map[key] = untilMs.toString()
+            }
+            prefs[Keys.COOLDOWN_UNTIL_JSON] = serializeMap(map)
+        }
+    }
+
+    suspend fun setMetricsOptIn(enabled: Boolean) {
+        context.downiDataStore.edit { it[Keys.METRICS_OPT_IN] = enabled }
+        if (!enabled) LocalMetrics.clear()
+    }
+
+    suspend fun setOnboardingDismissed(dismissed: Boolean) {
+        context.downiDataStore.edit { it[Keys.ONBOARDING_DISMISSED] = dismissed }
+    }
+
+    suspend fun setLastSeenVersionCode(versionCode: Int) {
+        context.downiDataStore.edit { it[Keys.LAST_SEEN_VERSION_CODE] = versionCode }
+    }
 
     suspend fun setAutoUnique(enabled: Boolean) {
         context.downiDataStore.edit { it[Keys.AUTO_UNIQUE] = enabled }

@@ -1,8 +1,15 @@
 package com.omnidownloader.app.ui.screens
 
+import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,20 +30,37 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +72,8 @@ import com.omnidownloader.app.ui.components.StatusPill
 import com.omnidownloader.app.ui.components.pressScale
 import com.omnidownloader.app.ui.theme.DowniPalette
 import com.omnidownloader.app.ui.theme.DowniSpacing
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun QueueScreen(
@@ -55,6 +81,8 @@ fun QueueScreen(
     onCancelJob: (String) -> Unit,
     onCancelAll: () -> Unit,
     onRetry: (DownloadJobEntity) -> Unit,
+    onRetryAllFailed: () -> Unit = {},
+    onClearFailed: () -> Unit = {},
     onDismissJob: (String) -> Unit,
     bottomContentPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
@@ -130,27 +158,116 @@ fun QueueScreen(
                 }
             }
             items(active, key = { it.id }) { job ->
-                ActiveJobCard(job = job, onCancel = { onCancelJob(job.id) })
+                SwipeableQueueCard(
+                    actionLabel = "Cancel download",
+                    actionColor = DowniPalette.Rose,
+                    onSwiped = { onCancelJob(job.id) }
+                ) {
+                    ActiveJobCard(job = job, onCancel = { onCancelJob(job.id) })
+                }
             }
         }
 
         if (failedOrCancelled.isNotEmpty()) {
+            val hasFailed = failedOrCancelled.any { it.status == JobStatus.FAILED }
             item {
-                Text(
-                    "ISSUES & CANCELLED",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DowniPalette.TextSecondary,
-                    modifier = Modifier.padding(top = DowniSpacing.sm)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = DowniSpacing.sm),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "ISSUES & CANCELLED",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DowniPalette.TextSecondary
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasFailed) {
+                            TextButton(onClick = onRetryAllFailed) {
+                                Text("Retry All", color = DowniPalette.Lime)
+                            }
+                        }
+                        TextButton(onClick = onClearFailed) {
+                            Icon(
+                                Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                tint = DowniPalette.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Clear", color = DowniPalette.TextSecondary)
+                        }
+                    }
+                }
             }
             items(failedOrCancelled, key = { it.id }) { job ->
-                FailedJobCard(
-                    job = job,
-                    onRetry = { onRetry(job) },
-                    onDismiss = { onDismissJob(job.id) }
-                )
+                SwipeableQueueCard(
+                    actionLabel = "Dismiss item",
+                    actionColor = DowniPalette.TextSecondary,
+                    onSwiped = { onDismissJob(job.id) }
+                ) {
+                    FailedJobCard(
+                        job = job,
+                        onRetry = { onRetry(job) },
+                        onDismiss = { onDismissJob(job.id) }
+                    )
+                }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableQueueCard(
+    actionLabel: String,
+    actionColor: Color,
+    onSwiped: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onSwiped()
+                true
+            } else {
+                false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(actionColor.copy(alpha = 0.16f))
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text(
+                    actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = actionColor,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        modifier = Modifier.semantics {
+            customActions = listOf(
+                CustomAccessibilityAction(actionLabel) {
+                    onSwiped()
+                    true
+                }
+            )
+        }
+    ) {
+        content()
     }
 }
 
@@ -158,7 +275,7 @@ fun QueueScreen(
 private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
     val animatedProgress by animateFloatAsState(
         targetValue = (job.progress / 100f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 200),
         label = "jobProgress"
     )
     val speed = DowniNativeUtils.formatSpeed(job.speedBps)
@@ -168,6 +285,7 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
     } else {
         job.statusText
     }
+    val isShielding = job.status == JobStatus.SHIELDING || job.status == JobStatus.SAVING
 
     DowniGlassCard(highlighted = job.status != JobStatus.QUEUED) {
         Row(
@@ -175,15 +293,35 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusPill(
-                text = if (job.isDrop) "DOWNIDROP · ${job.status.name}" else job.status.name,
-                color = DowniPalette.Cyan,
-                background = DowniPalette.CyanDim,
-                showDot = job.status != JobStatus.QUEUED
-            )
+            if (isShielding) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = DowniPalette.Success,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    StatusPill(
+                        text = if (job.status == JobStatus.SHIELDING) "SHIELD · SCRUBBING" else "VERIFYING · SAVING",
+                        color = DowniPalette.Success,
+                        background = DowniPalette.SuccessDim,
+                        showDot = true
+                    )
+                }
+            } else {
+                StatusPill(
+                    text = if (job.isDrop) "DOWNIDROP · ${job.status.name}" else job.status.name,
+                    color = DowniPalette.Cyan,
+                    background = DowniPalette.CyanDim,
+                    showDot = job.status != JobStatus.QUEUED
+                )
+            }
             Text(
                 "${job.progress}%",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.merge(
+                    TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                ),
                 color = DowniPalette.Lime,
                 fontWeight = FontWeight.Bold
             )
@@ -196,26 +334,12 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(DowniSpacing.md))
-        if (job.progress > 0) {
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                color = DowniPalette.Lime,
-                trackColor = DowniPalette.SurfaceHighlight,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(999.dp))
-            )
-        } else {
-            LinearProgressIndicator(
-                color = DowniPalette.Lime,
-                trackColor = DowniPalette.SurfaceHighlight,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(999.dp))
-            )
-        }
+        BoundedWavyProgressIndicator(
+            progress = if (job.progress > 0) animatedProgress else null,
+            active = job.status.isActive,
+            color = if (isShielding) DowniPalette.Success else DowniPalette.Lime,
+            trackColor = DowniPalette.SurfaceHighlight
+        )
         Spacer(Modifier.height(DowniSpacing.md))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -225,7 +349,9 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     sizeText,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                    ),
                     color = DowniPalette.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -233,7 +359,9 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
                 if (speed.isNotBlank() || eta.isNotBlank()) {
                     Text(
                         listOf(speed, eta).filter { it.isNotBlank() }.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.merge(
+                            TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                        ),
                         color = DowniPalette.Cyan
                     )
                 }
@@ -242,13 +370,94 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
                 onClick = onCancel,
                 border = BorderStroke(1.dp, DowniPalette.Rose.copy(alpha = 0.5f)),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.pressScale()
+                modifier = Modifier
+                    .pressScale()
+                    .testTag("btn_cancel_${job.id}")
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = null, tint = DowniPalette.Rose, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(DowniSpacing.xs))
                 Text("Cancel", color = DowniPalette.Rose)
             }
         }
+    }
+}
+
+/**
+ * Restrained, bounded wavy progress indicator (Layer 7).
+ * Animates phase ONLY while active and reduced-motion is off, guaranteeing 0 idle frames at rest.
+ */
+@Composable
+private fun BoundedWavyProgressIndicator(
+    progress: Float?,
+    active: Boolean,
+    color: Color,
+    trackColor: Color
+) {
+    val context = LocalContext.current
+    val reduceMotion = runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
+
+    val phase = if (active && !reduceMotion) {
+        val transition = rememberInfiniteTransition(label = "wavyPhase")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "phase"
+        ).value
+    } else {
+        0f
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .clip(RoundedCornerShape(999.dp))
+    ) {
+        val midY = size.height / 2f
+        val strokePx = 3.dp.toPx()
+        val ampPx = if (active && !reduceMotion) 1.6.dp.toPx() else 0f
+
+        drawLine(
+            color = trackColor,
+            start = Offset(0f, midY),
+            end = Offset(size.width, midY),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+
+        val fillFrac = (progress ?: 0.35f).coerceIn(0f, 1f)
+        val activeWidth = size.width * fillFrac
+        if (activeWidth <= 0f) return@Canvas
+
+        val path = Path()
+        val stepPx = 6f
+        var x = 0f
+        var first = true
+        while (x <= activeWidth) {
+            val y = midY + (sin((x / 18f) - phase) * ampPx)
+            if (first) {
+                path.moveTo(x, y)
+                first = false
+            } else {
+                path.lineTo(x, y)
+            }
+            x += stepPx
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
     }
 }
 

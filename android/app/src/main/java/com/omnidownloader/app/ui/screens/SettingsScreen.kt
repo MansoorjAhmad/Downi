@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,10 +62,14 @@ import com.omnidownloader.app.ui.theme.DowniSpacing
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    metricsOptIn: Boolean,
+    onToggleMetrics: (Boolean) -> Unit,
+    onCopyMetrics: () -> Unit,
     engineInfo: EngineInfo?,
     diagChecks: List<DiagCheck>,
     diagRunning: Boolean,
     updateState: UpdateUiState,
+    enginePackStatus: String = "Bundled engine active",
     onToggleAutoUnique: (Boolean) -> Unit,
     onSelectShieldTier: (String) -> Unit,
     onToggleClipboard: (Boolean) -> Unit,
@@ -76,6 +81,7 @@ fun SettingsScreen(
     onCopyDiagnostics: (String) -> Unit,
     onCopyVersion: (String) -> Unit,
     onCheckUpdates: () -> Unit,
+    onCheckEnginePack: () -> Unit = {},
     onDownloadUpdate: (String) -> Unit,
     bottomContentPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
@@ -226,6 +232,26 @@ fun SettingsScreen(
                     Switch(checked = settings.clipboardDetect, onCheckedChange = onToggleClipboard, colors = switchColors)
                 }
                 Spacer(Modifier.height(DowniSpacing.md))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Local Diagnostics Log", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = metricsOptIn, onCheckedChange = onToggleMetrics, colors = switchColors)
+                }
+                Text(
+                    "Off by default. Stays on this device; nothing is uploaded. Copy it from here.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DowniPalette.TextSecondary
+                )
+                if (metricsOptIn) {
+                    Spacer(Modifier.height(DowniSpacing.sm))
+                    OutlinedButton(onClick = onCopyMetrics, shape = RoundedCornerShape(10.dp)) {
+                        Text("Copy Log")
+                    }
+                }
+                Spacer(Modifier.height(DowniSpacing.md))
                 Text("Save Location: ${settings.saveTreeLabel}", style = MaterialTheme.typography.bodyMedium, color = DowniPalette.TextSecondary)
                 Spacer(Modifier.height(DowniSpacing.md))
                 FlowRow(
@@ -267,6 +293,12 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = DowniPalette.TextSecondary
                 )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    enginePackStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DowniPalette.Lime
+                )
                 Spacer(Modifier.height(DowniSpacing.md))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(DowniSpacing.sm),
@@ -277,6 +309,9 @@ fun SettingsScreen(
                     }
                     OutlinedButton(onClick = onCheckUpdates, shape = RoundedCornerShape(10.dp)) {
                         Text("Check Updates")
+                    }
+                    OutlinedButton(onClick = onCheckEnginePack, shape = RoundedCornerShape(10.dp)) {
+                        Text("Check Engine Pack")
                     }
                     if (diagChecks.isNotEmpty()) {
                         OutlinedButton(
@@ -324,6 +359,16 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                Spacer(Modifier.height(DowniSpacing.md))
+                HorizontalDivider(color = DowniPalette.Border)
+                Spacer(Modifier.height(DowniSpacing.sm))
+                Text(
+                    "For personal use only. Save only content you are allowed to keep, and respect "
+                        + "each platform's terms. DOWNI never asks for a login or cookies.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DowniPalette.TextSecondary
+                )
             }
         }
     }
