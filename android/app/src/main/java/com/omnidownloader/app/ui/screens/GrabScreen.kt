@@ -40,7 +40,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,9 +60,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omnidownloader.app.DowniNativeUtils
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.JobStatus
+import com.omnidownloader.app.engine.PipelineProgressBus
 import com.omnidownloader.app.ui.components.DowniGlassCard
 import com.omnidownloader.app.ui.components.accessibleTapTarget
 import com.omnidownloader.app.ui.components.MediaThumb
@@ -94,6 +95,7 @@ fun GrabScreen(
 ) {
     val activeJobs = recentJobs.filter { it.status.isActive }
     val completedRecent = recentJobs.filter { it.status == JobStatus.COMPLETED }.take(5)
+    val pipelineStates by PipelineProgressBus.states.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -369,89 +371,11 @@ fun GrabScreen(
                 }
             }
             items(activeJobs, key = { "active_${it.id}" }) { job ->
-                val animatedProgress by animateFloatAsState(
-                    targetValue = (job.progress / 100f).coerceIn(0f, 1f),
-                    animationSpec = tween(durationMillis = 220),
-                    label = "grabActiveProgress"
+                ActiveJobCard(
+                    job = job,
+                    pipelineState = pipelineStates[job.id],
+                    onCancel = { onCancelJob(job.id) }
                 )
-                val speed = DowniNativeUtils.formatSpeed(job.speedBps)
-                val eta = DowniNativeUtils.formatEta(job.etaSec)
-                val metrics = listOfNotNull(
-                    if (job.totalBytes > 0) "${DowniNativeUtils.formatBytes(job.downloadedBytes)} / ${DowniNativeUtils.formatBytes(job.totalBytes)}" else job.statusText,
-                    speed.ifBlank { null },
-                    eta.ifBlank { null }
-                ).joinToString(" · ")
-
-                DowniGlassCard(highlighted = job.status != JobStatus.QUEUED) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StatusPill(
-                            text = if (job.isDrop) "DOWNIDROP · ${job.status.name}" else job.status.name,
-                            color = DowniPalette.Cyan,
-                            background = DowniPalette.CyanDim,
-                            showDot = job.status != JobStatus.QUEUED
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "${job.progress}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = DowniPalette.Lime,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.width(DowniSpacing.xs))
-                            IconButton(
-                                onClick = { onCancelJob(job.id) },
-                                modifier = Modifier.accessibleTapTarget()
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Cancel download",
-                                    tint = DowniPalette.Rose,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(DowniSpacing.sm))
-                    Text(
-                        job.title.ifBlank { job.url },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(DowniSpacing.sm))
-                    if (job.progress > 0) {
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            color = DowniPalette.Lime,
-                            trackColor = DowniPalette.SurfaceHighlight,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            color = DowniPalette.Lime,
-                            trackColor = DowniPalette.SurfaceHighlight,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    }
-                    Spacer(Modifier.height(DowniSpacing.xs))
-                    Text(
-                        metrics,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DowniPalette.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
 
@@ -532,7 +456,7 @@ fun GrabScreen(
                         if (item.shieldMode.isNotBlank() && item.shieldMode != "skipped") {
                             Icon(
                                 Icons.Rounded.Shield,
-                                contentDescription = "Shield verified",
+                                contentDescription = "Stealth Pass verified",
                                 tint = DowniPalette.Success,
                                 modifier = Modifier.size(18.dp)
                             )

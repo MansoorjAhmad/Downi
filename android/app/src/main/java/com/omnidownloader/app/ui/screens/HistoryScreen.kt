@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Delete
@@ -33,15 +34,21 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,13 +59,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import com.omnidownloader.app.DowniNativeUtils
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.JobStatus
+import com.omnidownloader.app.engine.PipelinePhase
+import com.omnidownloader.app.engine.PipelineProgressBus
+import com.omnidownloader.app.engine.ShieldReceipt
+import com.omnidownloader.app.engine.ShieldTier
 import com.omnidownloader.app.ui.components.DowniFilterChip
 import com.omnidownloader.app.ui.components.DowniGlassCard
 import com.omnidownloader.app.ui.components.accessibleTapTarget
@@ -79,12 +93,14 @@ fun isMediaUriPresent(context: Context, uriString: String): Boolean {
     }.getOrDefault(false)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(
     jobs: List<DownloadJobEntity>,
     onOpenMedia: (String, String) -> Unit,
     onShareMedia: (String, String) -> Unit,
     onReGrab: (String) -> Unit = {},
+    onRerunShield: (DownloadJobEntity, String) -> Unit = { _, _ -> },
     onDeleteItem: (String) -> Unit,
     onClearAll: () -> Unit,
     mediaExistsChecker: (Context, String) -> Boolean = ::isMediaUriPresent,
@@ -98,6 +114,7 @@ fun HistoryScreen(
     var confirmClear by remember { mutableStateOf(false) }
 
     val completed = jobs.filter { it.status == JobStatus.COMPLETED }
+    val pipelineStates by PipelineProgressBus.states.collectAsStateWithLifecycle()
     val totalBytes = completed.sumOf { it.fileBytes }
     val shieldedCount = completed.count { it.shieldMode.isNotBlank() && it.shieldMode != "skipped" }
 
@@ -231,7 +248,7 @@ fun HistoryScreen(
                         Spacer(Modifier.height(DowniSpacing.xs))
                         Text(
                             if (completed.isEmpty()) {
-                                "Completed downloads and their Anti-Repost Shield L3 reports appear here."
+                                "Completed downloads and their Stealth Pass reports appear here."
                             } else {
                                 "Try clearing your search query or switching filter chips."
                             },
@@ -243,7 +260,9 @@ fun HistoryScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("vault_lazy_list"),
                 contentPadding = PaddingValues(
                     start = DowniSpacing.lg,
                     top = DowniSpacing.sm,
@@ -344,14 +363,47 @@ fun HistoryScreen(
                                 val verified = item.shieldMode != "skipped"
                                 StatusPill(
                                     text = if (verified) {
-                                        "SHIELD VERIFIED (${item.shieldMode.uppercase()}) · L3"
+                                        if (item.shieldMode.equals("deep", ignoreCase = true)) {
+                                            "DEEP ULTRA"
+                                        } else {
+                                            "STEALTH PASS (${item.shieldMode.uppercase()})"
+                                        }
                                     } else {
-                                        "SHIELD SKIPPED · ORIGINAL SAVED"
+                                        "STEALTH SKIPPED · ORIGINAL SAVED"
                                     },
                                     color = if (verified) DowniPalette.Success else DowniPalette.Amber,
                                     background = if (verified) DowniPalette.SuccessDim else DowniPalette.AmberDim,
                                     showDot = verified,
                                     modifier = Modifier.clickable { shieldDetailItem = item }
+                                )
+                            }
+                            val escalation = pipelineStates[item.id]
+                            if (escalation != null) {
+                                Spacer(Modifier.height(DowniSpacing.sm))
+                                val escPhase = escalation.phase
+                                val escPct = when (escPhase) {
+                                    is PipelinePhase.ShieldingUltra -> escPhase.percent
+                                    else -> escalation.overallPercent
+                                }
+                                val escLabel = when (escPhase) {
+                                    is PipelinePhase.ShieldingUltra -> "DEEP ULTRA · GPU SHADER + PCM · $escPct%"
+                                    is PipelinePhase.ShieldingS2 -> "STANDARD S2+ · ${escPhase.stepLabel}"
+                                    else -> escalation.notificationHeader()
+                                }
+                                Text(
+                                    text = escLabel,
+                                    style = MaterialTheme.typography.labelSmall.merge(
+                                        TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                                    ),
+                                    color = DowniPalette.Lime,
+                                    modifier = Modifier.testTag("vault_escalation_label_${item.id}")
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                BoundedWavyProgressIndicator(
+                                    progress = (escPct / 100f).coerceIn(0f, 1f),
+                                    active = escPhase is PipelinePhase.ShieldingUltra,
+                                    color = DowniPalette.Lime,
+                                    trackColor = DowniPalette.SurfaceHighlight
                                 )
                             }
                         }
@@ -386,32 +438,169 @@ fun HistoryScreen(
     }
 
     shieldDetailItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { shieldDetailItem = null },
-            containerColor = DowniPalette.Surface,
-            titleContentColor = DowniPalette.TextPrimary,
-            textContentColor = DowniPalette.TextSecondary,
-            icon = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = DowniPalette.Success) },
-            title = { Text("Anti-Repost Shield L3 Report") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(DowniSpacing.xs)) {
-                    Text("Mode: ${item.shieldMode}", style = MaterialTheme.typography.labelMedium, color = DowniPalette.Success)
-                    if (item.shieldReason.isNotBlank()) {
-                        Text("Detail: ${item.shieldReason}", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (item.shieldInputSha.isNotBlank()) {
-                        Text("Input SHA-256: ${item.shieldInputSha.take(24)}…", style = MaterialTheme.typography.labelSmall)
-                    }
-                    if (item.shieldOutputSha.isNotBlank()) {
-                        Text("Output SHA-256: ${item.shieldOutputSha.take(24)}…", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+        ShieldInspectorBottomSheet(
+            item = item,
+            onEscalateDeepUltra = {
+                shieldDetailItem = null
+                onRerunShield(item, "deep")
             },
-            confirmButton = {
-                TextButton(onClick = { shieldDetailItem = null }) {
-                    Text("Close", color = DowniPalette.Lime)
+            onDismiss = { shieldDetailItem = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShieldInspectorBottomSheet(
+    item: DownloadJobEntity,
+    onEscalateDeepUltra: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = DowniPalette.Surface,
+        contentColor = DowniPalette.TextPrimary
+    ) {
+        ShieldInspectorContent(
+            item = item,
+            onEscalateDeepUltra = onEscalateDeepUltra,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+internal fun ShieldInspectorContent(
+    item: DownloadJobEntity,
+    onEscalateDeepUltra: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val receipt = remember(item.shieldReceiptJson) { ShieldReceipt.fromJson(item.shieldReceiptJson) }
+    val isAudio = item.mimeType.startsWith("audio/")
+    val isAlreadyUltra = receipt?.tier == ShieldTier.DEEP_ULTRA ||
+        item.shieldMode.equals("deep", ignoreCase = true)
+
+    Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = DowniSpacing.xl, vertical = DowniSpacing.md)
+                .testTag("shield_inspector_sheet"),
+            verticalArrangement = Arrangement.spacedBy(DowniSpacing.sm)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DowniSpacing.sm)
+            ) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, tint = DowniPalette.Lime)
+                Text(
+                    "Stealth Pass · Before vs. After",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            val tierLabel = receipt?.tier?.displayLabel ?: "Stealth Pass (${item.shieldMode.ifBlank { "standard" }})"
+            val pipelineLabel = receipt?.pipelinePath?.ifBlank { item.shieldMode } ?: item.shieldMode
+            val beforeSha = receipt?.beforeSha256Prefix?.ifBlank { item.shieldInputSha.take(16) }
+                ?: item.shieldInputSha.take(16)
+            val afterSha = receipt?.afterSha256Prefix?.ifBlank { item.shieldOutputSha.take(16) }
+                ?: item.shieldOutputSha.take(16)
+            val deltaBytes = (receipt?.afterBytes ?: item.fileBytes) - (receipt?.beforeBytes ?: item.fileBytes)
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DowniPalette.SurfaceElevated,
+                border = BorderStroke(1.dp, DowniPalette.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(DowniSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ReceiptRow("Tier", tierLabel)
+                    ReceiptRow("Pipeline", pipelineLabel.ifBlank { "Standard S2+" })
+                    if (beforeSha.isNotBlank() && afterSha.isNotBlank()) {
+                        ReceiptRow("SHA-256", "${beforeSha.take(8)}… → ${afterSha.take(8)}…")
+                    }
+                    ReceiptRow(
+                        "Size Delta",
+                        "${if (deltaBytes >= 0) "+" else ""}${DowniNativeUtils.formatBytes(kotlin.math.abs(deltaBytes))}"
+                    )
+                    ReceiptRow(
+                        "D-003 Gate",
+                        "Duration Δ ${receipt?.durationDeltaMs ?: 0L}ms · Tracks Verified"
+                    )
                 }
             }
+
+            val items = receipt?.strippedItems.orEmpty()
+            if (items.isNotEmpty()) {
+                Text(
+                    "Operations Executed",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DowniPalette.TextSecondary
+                )
+                items.forEach { op ->
+                    Text(
+                        "• $op",
+                        style = MaterialTheme.typography.labelSmall.merge(
+                            TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                        ),
+                        color = DowniPalette.Success
+                    )
+                }
+            } else if (item.shieldReason.isNotBlank()) {
+                Text(
+                    item.shieldReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DowniPalette.TextSecondary
+                )
+            }
+
+            HorizontalDivider(color = DowniPalette.Border)
+
+            if (!isAudio && !isAlreadyUltra) {
+                Button(
+                    onClick = onEscalateDeepUltra,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DowniPalette.Lime,
+                        contentColor = DowniPalette.Obsidian
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_escalate_deep_ultra")
+                ) {
+                    Text("Escalate to Deep Ultra", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.End)
+            ) {
+                Text("Close", color = DowniPalette.TextSecondary)
+            }
+        Spacer(Modifier.height(DowniSpacing.md))
+    }
+}
+
+@Composable
+private fun ReceiptRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = DowniPalette.TextSecondary)
+        Text(
+            value,
+            style = MaterialTheme.typography.labelSmall.merge(
+                TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+            ),
+            color = DowniPalette.TextPrimary
         )
     }
 }

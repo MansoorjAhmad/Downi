@@ -59,6 +59,7 @@ data class DownloadJobEntity(
     val shieldReason: String = "",
     val shieldInputSha: String = "",
     val shieldOutputSha: String = "",
+    val shieldReceiptJson: String = "",
     val errorCause: String = "",
     val errorRaw: String = "",
     val createdAt: Long = System.currentTimeMillis(),
@@ -114,7 +115,7 @@ interface DownloadJobDao {
     suspend fun markAllCancelled(now: Long = System.currentTimeMillis())
 }
 
-@Database(entities = [DownloadJobEntity::class], version = 2, exportSchema = true)
+@Database(entities = [DownloadJobEntity::class], version = 3, exportSchema = true)
 abstract class DowniDatabase : RoomDatabase() {
     abstract fun downloadJobDao(): DownloadJobDao
 
@@ -127,6 +128,17 @@ abstract class DowniDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Identical schema - nothing to change. Never drop tables here.
+            }
+        }
+
+        /**
+         * v4.2.0: adds shieldReceiptJson for honest Before/After Shield receipts.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE download_jobs ADD COLUMN shieldReceiptJson TEXT NOT NULL DEFAULT ''"
+                )
             }
         }
 
@@ -143,7 +155,7 @@ abstract class DowniDatabase : RoomDatabase() {
                     context.applicationContext,
                     DowniDatabase::class.java,
                     "downi.db"
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

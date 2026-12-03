@@ -12,6 +12,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * IsoBmff: Container detection, legal entropy atom injection, metadata sanitization,
@@ -344,16 +348,26 @@ public final class IsoBmff {
      *   same-size 'free' boxes with zeroed payloads so all stco/co64 chunk offsets stay valid.
      */
     public static boolean sanitizeMp4Atoms(File mp4File) {
-        if (mp4File == null || !mp4File.exists() || mp4File.length() < 16) return false;
-        boolean updatedAny = false;
+        return !sanitizeMp4AtomsDetailed(mp4File).isEmpty();
+    }
+
+    /**
+     * S2+ v2.5 MP4 metadata & provenance sanitization returning the exact list of
+     * boxes/fields scrubbed (C2PA JUMBF, XMP, Xtra, udta, meta, timestamps).
+     */
+    public static List<String> sanitizeMp4AtomsDetailed(File mp4File) {
+        Set<String> stripped = new LinkedHashSet<>();
+        if (mp4File == null || !mp4File.exists() || mp4File.length() < 16) {
+            return new ArrayList<>(stripped);
+        }
         try (RandomAccessFile raf = new RandomAccessFile(mp4File, "rw")) {
             long fileLen = raf.length();
             long nowMp4Sec = (System.currentTimeMillis() / 1000L) + MP4_EPOCH_DELTA_SEC;
-            updatedAny = walkMp4Container(raf, 0L, fileLen, nowMp4Sec, 0);
+            walkMp4Container(raf, 0L, fileLen, nowMp4Sec, 0, stripped);
         } catch (Exception e) {
-            Log.w(TAG, "sanitizeMp4Atoms failed (non-fatal): " + e.getMessage());
+            Log.w(TAG, "sanitizeMp4AtomsDetailed failed (non-fatal): " + e.getMessage());
         }
-        return updatedAny;
+        return new ArrayList<>(stripped);
     }
 
     /** Backwards-compatible wrapper that updates mvhd (+ tkhd/mdhd + scrubs udta/meta/uuid). */
@@ -362,7 +376,7 @@ public final class IsoBmff {
     }
 
     private static boolean walkMp4Container(RandomAccessFile raf, long start, long end,
-                                            long nowMp4Sec, int depth) throws Exception {
+                                            long nowMp4Sec, int depth, Set<String> stripped) throws Exception {
         if (depth > 4) return false;
         boolean updated = false;
         long pos = start;
@@ -384,22 +398,46 @@ public final class IsoBmff {
 
             long payloadStart = pos + headerSize;
             long boxEnd = pos + boxSize;
+            if (boxEnd <= pos) break;
 
             if ("mvhd".equalsIgnoreCase(type) || "tkhd".equalsIgnoreCase(type) || "mdhd".equalsIgnoreCase(type)) {
                 if (rewriteFullBoxTimestamps(raf, payloadStart, boxEnd, nowMp4Sec)) {
+                    stripped.add("Creation Timestamps (" + type + ")");
                     updated = true;
                 }
-            } else if ("udta".equalsIgnoreCase(type) || "meta".equalsIgnoreCase(type) || "uuid".equalsIgnoreCase(type)) {
+            } else if ("uuid".equalsIgnoreCase(type)) {
+                String label = classifyUuidBox(raf, payloadStart, boxEnd);
                 scrubBoxToFree(raf, pos, payloadStart, boxEnd);
+                stripped.add(label);
+                updated = true;
+            } else if ("udta".equalsIgnoreCase(type) || "meta".equalsIgnoreCase(type) || "Xtra".equalsIgnoreCase(type)) {
+                scrubBoxToFree(raf, pos, payloadStart, boxEnd);
+                stripped.add("Container Box (" + type + ")");
                 updated = true;
             } else if ("moov".equalsIgnoreCase(type) || "trak".equalsIgnoreCase(type) || "mdia".equalsIgnoreCase(type)) {
-                if (walkMp4Container(raf, payloadStart, boxEnd, nowMp4Sec, depth + 1)) {
+                if (walkMp4Container(raf, payloadStart, boxEnd, nowMp4Sec, depth + 1, stripped)) {
                     updated = true;
                 }
             }
             pos = boxEnd;
         }
         return updated;
+    }
+
+    private static String classifyUuidBox(RandomAccessFile raf, long payloadStart, long boxEnd) throws Exception {
+        if (payloadStart + 16 > boxEnd) return "UUID Provenance Box";
+        byte[] u = new byte[16];
+        raf.seek(payloadStart);
+        raf.readFully(u);
+        // C2PA JUMBF: d8fec3d6-1b0e-483c-9297-5828877ec481
+        if ((u[0] & 0xFF) == 0xD8 && (u[1] & 0xFF) == 0xFE && (u[2] & 0xFF) == 0xC3 && (u[3] & 0xFF) == 0xD6) {
+            return "C2PA JUMBF Box";
+        }
+        // XMP: be7acfcb-97a9-42e8-9c71-999491e3afac
+        if ((u[0] & 0xFF) == 0xBE && (u[1] & 0xFF) == 0x7A && (u[2] & 0xFF) == 0xCF && (u[3] & 0xFF) == 0xCB) {
+            return "XMP Provenance Box";
+        }
+        return "UUID Provenance Box";
     }
 
     private static boolean rewriteFullBoxTimestamps(RandomAccessFile raf, long payloadStart,

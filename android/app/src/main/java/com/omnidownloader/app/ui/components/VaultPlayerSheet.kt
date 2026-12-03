@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +93,7 @@ fun FullScreenVaultPlayer(
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var speed by remember(item.id) { mutableFloatStateOf(playbackState.playbackSpeed) }
     var repeatOne by remember(item.id) { mutableStateOf(playbackState.repeatOne) }
+    var comparingOriginal by remember(item.id) { mutableStateOf(false) }
 
     BackHandler(enabled = !isInPipMode) {
         onDismiss()
@@ -225,6 +228,39 @@ fun FullScreenVaultPlayer(
             ) {
                 if (isVideo) {
                     videoSurface(controller, isInPipMode)
+                    if (!isInPipMode) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (comparingOriginal) DowniPalette.AmberDim else DowniPalette.Surface.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (comparingOriginal) DowniPalette.Amber else DowniPalette.Lime.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(DowniSpacing.md)
+                                .pointerInput(item.id) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            comparingOriginal = true
+                                            DowniMediaService.setShieldPreviewEffects(false)
+                                            tryAwaitRelease()
+                                            comparingOriginal = false
+                                            DowniMediaService.setShieldPreviewEffects(true)
+                                        }
+                                    )
+                                }
+                                .testTag("btn_player_hold_compare")
+                        ) {
+                            Text(
+                                text = if (comparingOriginal) "ORIGINAL" else "Hold to Compare",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (comparingOriginal) DowniPalette.Amber else DowniPalette.Lime,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

@@ -55,7 +55,8 @@ data class CreatorPipelineRequest(
     val userTrimStartMs: Long? = null,
     val userTrimEndMs: Long? = null,
     val skipSegments: List<SponsorSegment> = emptyList(),
-    val isCancelled: () -> Boolean = { false }
+    val isCancelled: () -> Boolean = { false },
+    val onShieldUltraProgress: (percent: Int, etaSec: Int) -> Unit = { _, _ -> }
 )
 
 data class CreatorPipelineResult(
@@ -64,7 +65,8 @@ data class CreatorPipelineResult(
     val fileBytes: Long,
     val stagesExecuted: List<PipelineStage>,
     val trimApplied: Boolean = false,
-    val trimReason: String = "not_requested"
+    val trimReason: String = "not_requested",
+    val shieldReceipt: ShieldReceipt? = null
 )
 
 /**
@@ -102,6 +104,14 @@ object CreatorPipeline {
             shieldTier: String,
             isCancelled: () -> Boolean
         ): MediaStoreSaver.ShieldOutcome
+
+        fun applyDeepUltra(
+            context: Context,
+            input: File,
+            output: File,
+            isCancelled: () -> Boolean,
+            onProgress: (percent: Int, etaSec: Int) -> Unit = { _, _ -> }
+        ): DeepShieldUltraProcessor.UltraOutcome? = null
         fun saveToGallery(
             context: Context,
             file: File,
@@ -142,6 +152,21 @@ object CreatorPipeline {
         ): MediaStoreSaver.ShieldOutcome = MediaStoreSaver.applyShieldIfEnabled(
             input, title, ext, makeUnique, formatId, shieldTier
         ) { isCancelled() }
+
+        override fun applyDeepUltra(
+            context: Context,
+            input: File,
+            output: File,
+            isCancelled: () -> Boolean,
+            onProgress: (percent: Int, etaSec: Int) -> Unit
+        ): DeepShieldUltraProcessor.UltraOutcome =
+            DeepShieldUltraProcessor.process(
+                context = context,
+                inputFile = input,
+                outputFile = output,
+                isCancelled = isCancelled,
+                onProgress = onProgress
+            )
 
         override fun saveToGallery(
             context: Context,
@@ -298,8 +323,56 @@ object CreatorPipeline {
             // 3. Anti-Repost Shield (S2+ / Deep)
             onStage(PipelineStage.SHIELD)
             stages.add(PipelineStage.SHIELD)
+            val shieldStartedMs = System.currentTimeMillis()
+            val beforeShieldBytes = workingFile.length()
+            var ultraOutcome: DeepShieldUltraProcessor.UltraOutcome? = null
             val shieldOutcome = if (req.isImage) {
                 MediaStoreSaver.ShieldOutcome(workingFile, workingExt, null, false)
+            } else if (
+                req.makeUnique &&
+                !req.isAudio &&
+                workingExt.equals("mp4", ignoreCase = true) &&
+                req.shieldTier.equals("deep", ignoreCase = true)
+            ) {
+                val ultraOut = File(
+                    workingFile.parentFile,
+                    "${TitleSanitizer.sanitize(req.title)}-ultra-final-${System.currentTimeMillis()}.mp4"
+                )
+                val uo = runCatching {
+                    hooks.applyDeepUltra(
+                        context = context,
+                        input = workingFile,
+                        output = ultraOut,
+                        isCancelled = req.isCancelled,
+                        onProgress = req.onShieldUltraProgress
+                    )
+                }.getOrNull()
+                if (uo != null && uo.file.exists() && uo.file.length() > 0L) {
+                    ultraOutcome = uo
+                    if (uo.file != workingFile) runCatching { workingFile.delete() }
+                    val vRes = com.omnidownloader.app.VideoUniquifier.Result(
+                        true,
+                        uo.file,
+                        "mp4",
+                        "video/mp4",
+                        if (uo.usedUltra) "deep" else uo.receipt.pipelinePath,
+                        uo.receipt.bitstreamMode,
+                        uo.receipt.beforeSha256Prefix,
+                        uo.receipt.afterSha256Prefix
+                    )
+                    MediaStoreSaver.ShieldOutcome(uo.file, "mp4", vRes, true)
+                } else {
+                    runCatching { ultraOut.delete() }
+                    hooks.applyShield(
+                        input = workingFile,
+                        title = req.title,
+                        ext = workingExt,
+                        makeUnique = req.makeUnique,
+                        formatId = req.formatId,
+                        shieldTier = req.shieldTier,
+                        isCancelled = req.isCancelled
+                    )
+                }
             } else {
                 hooks.applyShield(
                     input = workingFile,
@@ -313,6 +386,7 @@ object CreatorPipeline {
             }
             workingFile = shieldOutcome.fileToSave
             workingExt = shieldOutcome.ext
+            val shieldElapsedMs = (System.currentTimeMillis() - shieldStartedMs).coerceAtLeast(1L)
 
             if (req.isCancelled()) throw CancellationException("Cancelled")
 
@@ -334,13 +408,31 @@ object CreatorPipeline {
             val finalBytes = workingFile.length()
             val saveOutcome = hooks.saveToGallery(context, workingFile, req.title, workingExt)
 
+            val receipt = ultraOutcome?.receipt ?: shieldOutcome.result?.let { sr ->
+                ShieldReceipt(
+                    tier = ShieldTier.fromId(req.shieldTier),
+                    pipelinePath = sr.mode,
+                    bitstreamMode = sr.reason,
+                    strippedItems = listOfNotNull(
+                        sr.mode.takeIf { it.isNotBlank() }
+                    ),
+                    beforeBytes = beforeShieldBytes,
+                    afterBytes = finalBytes,
+                    beforeSha256Prefix = sr.inputSha256.take(16),
+                    afterSha256Prefix = sr.outputSha256.take(16),
+                    durationDeltaMs = 0L,
+                    elapsedMs = shieldElapsedMs
+                )
+            }
+
             return CreatorPipelineResult(
                 saveOutcome = saveOutcome,
                 shieldResult = shieldOutcome.result,
                 fileBytes = finalBytes,
                 stagesExecuted = stages,
                 trimApplied = trimApplied,
-                trimReason = trimReason
+                trimReason = trimReason,
+                shieldReceipt = receipt
             )
         } catch (t: Throwable) {
             if (workingFile != req.sourceFile) {

@@ -70,6 +70,8 @@ import coil3.compose.AsyncImage
 import com.omnidownloader.app.engine.CreatorEditOptions
 import com.omnidownloader.app.engine.InspectResult
 import com.omnidownloader.app.engine.PlaylistInspectResult
+import com.omnidownloader.app.engine.ShieldAdvisor
+import com.omnidownloader.app.engine.ShieldTier
 import com.omnidownloader.app.engine.SponsorBlockClient
 import com.omnidownloader.app.ui.InspectUiState
 import com.omnidownloader.app.ui.theme.DowniPalette
@@ -402,6 +404,31 @@ internal fun SingleVideoSheetContent(
                 Switch(checked = includeSubs, onCheckedChange = { includeSubs = it })
             }
         }
+
+        val advisor = remember(info.platform, selectedFormat, info.durationSec) {
+            val isAudioFmt = selectedFormat.startsWith("audio", ignoreCase = true)
+            val heightPx = when (selectedFormat.lowercase()) {
+                "4k" -> 2160
+                "1440p" -> 1440
+                "1080p" -> 1080
+                "720p" -> 720
+                else -> 1080
+            }
+            ShieldAdvisor.recommend(
+                platform = info.platform,
+                isAudio = isAudioFmt,
+                durationSec = info.durationSec.toLong(),
+                heightPx = heightPx
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        StatusPill(
+            text = advisor.chipText,
+            color = if (advisor.recommendedTier == ShieldTier.DEEP_ULTRA) DowniPalette.Lime else DowniPalette.Success,
+            background = if (advisor.recommendedTier == ShieldTier.DEEP_ULTRA) DowniPalette.LimeDim else DowniPalette.SuccessDim,
+            showDot = true,
+            modifier = Modifier.testTag("shield_advisor_chip")
+        )
 
         // Unobtrusive Creator Controls (Range Trim + SponsorBlock k-Anonymity)
         if (info.durationSec > 0 || info.platform.equals("youtube", ignoreCase = true)) {

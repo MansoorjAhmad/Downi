@@ -378,6 +378,10 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepo.setLastSeenVersionCode(versionCode) }
     }
 
+    fun setPlatformShield(platform: String, tier: String) {
+        viewModelScope.launch { settingsRepo.setPlatformShield(platform, tier) }
+    }
+
     fun checkEnginePack() {
         _enginePackStatus.value = "Checking engine packs…"
         viewModelScope.launch {
@@ -430,9 +434,9 @@ class DowniViewModel(application: Application) : AndroidViewModel(application) {
             _vaultActionBusy.value = false
             res.onSuccess { saved ->
                 val mode = saved.shieldMode.ifBlank { tier }
-                onDone("Saved ${tier.replaceFirstChar { it.uppercase() }} Shield copy ($mode)")
+                onDone("Saved ${tier.replaceFirstChar { it.uppercase() }} Stealth Pass copy ($mode)")
             }.onFailure {
-                onDone(it.message ?: "Shield re-run failed")
+                onDone(it.message ?: "Stealth Pass re-run failed")
             }
         }
     }

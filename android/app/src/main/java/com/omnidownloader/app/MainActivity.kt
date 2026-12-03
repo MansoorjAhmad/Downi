@@ -418,6 +418,11 @@ private fun DowniAppShell(
                                 ?: run { viewModel.openSavedMedia(uri, mime); null }
                         },
                         onShareMedia = viewModel::shareSavedMedia,
+                        onRerunShield = { item, tier ->
+                            viewModel.rerunVaultShield(item, tier) { msg ->
+                                showFeedback(msg)
+                            }
+                        },
                         onReGrab = { url ->
                             ensureNotificationPermission()
                             viewModel.grabQuick(url)
@@ -447,6 +452,7 @@ private fun DowniAppShell(
                         enginePackStatus = enginePackStatus,
                         onToggleAutoUnique = viewModel::setAutoUnique,
                         onSelectShieldTier = viewModel::setShieldTier,
+                        onSelectPlatformShield = viewModel::setPlatformShield,
                         onToggleClipboard = viewModel::setClipboardDetect,
                         onSelectOneTapQuality = viewModel::setOneTapQuality,
                         onChooseFolder = { folderPickerLauncher.launch(null) },

@@ -1,6 +1,7 @@
 package com.omnidownloader.app.ui.screens
 
 import android.provider.Settings
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -30,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
@@ -54,19 +56,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omnidownloader.app.DowniNativeUtils
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.JobStatus
+import com.omnidownloader.app.engine.PipelinePhase
+import com.omnidownloader.app.engine.PipelineProgressBus
+import com.omnidownloader.app.engine.PipelineProgressState
 import com.omnidownloader.app.ui.components.DowniGlassCard
 import com.omnidownloader.app.ui.components.StatusPill
 import com.omnidownloader.app.ui.components.pressScale
@@ -88,6 +96,7 @@ fun QueueScreen(
 ) {
     val active = jobs.filter { it.status.isActive }
     val failedOrCancelled = jobs.filter { it.status == JobStatus.FAILED || it.status == JobStatus.CANCELLED }
+    val pipelineStates by PipelineProgressBus.states.collectAsStateWithLifecycle()
 
     if (active.isEmpty() && failedOrCancelled.isEmpty()) {
         Box(
@@ -163,7 +172,11 @@ fun QueueScreen(
                     actionColor = DowniPalette.Rose,
                     onSwiped = { onCancelJob(job.id) }
                 ) {
-                    ActiveJobCard(job = job, onCancel = { onCancelJob(job.id) })
+                    ActiveJobCard(
+                        job = job,
+                        pipelineState = pipelineStates[job.id],
+                        onCancel = { onCancelJob(job.id) }
+                    )
                 }
             }
         }
@@ -272,20 +285,65 @@ private fun SwipeableQueueCard(
 }
 
 @Composable
-private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
+internal fun ActiveJobCard(
+    job: DownloadJobEntity,
+    pipelineState: PipelineProgressState?,
+    onCancel: () -> Unit
+) {
+    val phase = pipelineState?.phase
+    val displayPercent = pipelineState?.overallPercent ?: job.progress
     val animatedProgress by animateFloatAsState(
-        targetValue = (job.progress / 100f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 200),
+        targetValue = (displayPercent / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "jobProgress"
     )
-    val speed = DowniNativeUtils.formatSpeed(job.speedBps)
-    val eta = DowniNativeUtils.formatEta(job.etaSec)
-    val sizeText = if (job.totalBytes > 0) {
-        "${DowniNativeUtils.formatBytes(job.downloadedBytes)} / ${DowniNativeUtils.formatBytes(job.totalBytes)}"
-    } else {
-        job.statusText
+    val speed = when (phase) {
+        is PipelinePhase.Fetching -> DowniNativeUtils.formatSpeed(phase.speedBytesPerSec.toDouble())
+        else -> DowniNativeUtils.formatSpeed(job.speedBps)
     }
-    val isShielding = job.status == JobStatus.SHIELDING || job.status == JobStatus.SAVING
+    val eta = when (phase) {
+        is PipelinePhase.Fetching -> DowniNativeUtils.formatEta(phase.etaSec.toLong())
+        is PipelinePhase.ShieldingUltra -> if (phase.etaSec > 0) "${phase.etaSec}s" else ""
+        else -> DowniNativeUtils.formatEta(job.etaSec)
+    }
+    val sizeText = when (phase) {
+        is PipelinePhase.Resolving -> "Resolving stream…"
+        is PipelinePhase.Fetching -> if (phase.totalBytes > 0L) {
+            "${DowniNativeUtils.formatBytes(phase.downloadedBytes)} / ${DowniNativeUtils.formatBytes(phase.totalBytes)}"
+        } else if (phase.downloadedBytes > 0L) {
+            DowniNativeUtils.formatBytes(phase.downloadedBytes)
+        } else {
+            "Resolving stream…"
+        }
+        is PipelinePhase.MuxingAndTrimming -> "${phase.label} · Lossless"
+        is PipelinePhase.ShieldingS2 -> "Standard S2+ · ${phase.stepLabel}"
+        is PipelinePhase.ShieldingUltra -> "Deep Ultra · GPU + PCM (${phase.percent}%)"
+        is PipelinePhase.VerifyingD003 -> "D-003 Integrity Gate · Saving…"
+        else -> if (job.totalBytes > 0) {
+            "${DowniNativeUtils.formatBytes(job.downloadedBytes)} / ${DowniNativeUtils.formatBytes(job.totalBytes)}"
+        } else {
+            job.statusText.ifBlank { "Resolving stream…" }
+        }
+    }
+    val showShieldStep = pipelineState?.shieldEnabled ?: job.makeUnique
+    val isShielding = showShieldStep && (
+        job.status == JobStatus.SHIELDING ||
+            phase is PipelinePhase.ShieldingS2 ||
+            phase is PipelinePhase.ShieldingUltra
+        ) || job.status == JobStatus.SAVING || phase is PipelinePhase.VerifyingD003
+    val currentStep = pipelineState?.stepIndex ?: when (job.status) {
+        JobStatus.MERGING -> 2
+        JobStatus.SHIELDING -> if (showShieldStep) 3 else 2
+        JobStatus.SAVING -> if (showShieldStep) 4 else 3
+        else -> 1
+    }
+    val animateWave = when (phase) {
+        is PipelinePhase.ShieldingS2,
+        is PipelinePhase.Completed,
+        is PipelinePhase.Failed -> false
+        null -> job.status.isActive && job.status != JobStatus.QUEUED
+        else -> true
+    }
 
     DowniGlassCard(highlighted = job.status != JobStatus.QUEUED) {
         Row(
@@ -318,7 +376,7 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
                 )
             }
             Text(
-                "${job.progress}%",
+                "$displayPercent%",
                 style = MaterialTheme.typography.titleMedium.merge(
                     TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
                 ),
@@ -333,10 +391,12 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(DowniSpacing.md))
+        Spacer(Modifier.height(DowniSpacing.sm))
+        PipelineMicroStepper(activeStep = currentStep, shieldEnabled = showShieldStep)
+        Spacer(Modifier.height(DowniSpacing.sm))
         BoundedWavyProgressIndicator(
-            progress = if (job.progress > 0) animatedProgress else null,
-            active = job.status.isActive,
+            progress = if (displayPercent > 0) animatedProgress else null,
+            active = animateWave,
             color = if (isShielding) DowniPalette.Success else DowniPalette.Lime,
             trackColor = DowniPalette.SurfaceHighlight
         )
@@ -387,7 +447,67 @@ private fun ActiveJobCard(job: DownloadJobEntity, onCancel: () -> Unit) {
  * Animates phase ONLY while active and reduced-motion is off, guaranteeing 0 idle frames at rest.
  */
 @Composable
-private fun BoundedWavyProgressIndicator(
+private fun PipelineMicroStepper(
+    activeStep: Int,
+    shieldEnabled: Boolean = true
+) {
+    val steps = if (shieldEnabled) {
+        listOf("FETCH", "MUX", "SHIELD", "VERIFY")
+    } else {
+        listOf("FETCH", "MUX", "VERIFY")
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pipeline_micro_stepper"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        steps.forEachIndexed { idx, label ->
+            val stepNum = idx + 1
+            val done = stepNum < activeStep
+            val current = stepNum == activeStep
+            val tint = if (done || current) DowniPalette.Lime else DowniPalette.TextMuted
+            val bg = when {
+                current -> DowniPalette.LimeDim
+                done -> DowniPalette.SurfaceElevated
+                else -> Color.Transparent
+            }
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = bg,
+                border = BorderStroke(
+                    1.dp,
+                    if (current || done) DowniPalette.Lime.copy(alpha = if (current) 0.85f else 0.4f) else DowniPalette.Border
+                ),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = if (done) "✓ $label" else label,
+                    style = MaterialTheme.typography.labelSmall.merge(
+                        TextStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+                    ),
+                    color = tint,
+                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+            if (idx < steps.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .width(8.dp)
+                        .height(2.dp)
+                        .background(
+                            if (done) DowniPalette.Lime else DowniPalette.Border
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BoundedWavyProgressIndicator(
     progress: Float?,
     active: Boolean,
     color: Color,
@@ -467,6 +587,7 @@ private fun FailedJobCard(
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = DowniPalette.Surface,
@@ -508,6 +629,18 @@ private fun FailedJobCard(
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(DowniSpacing.xs))
                     Text("Retry")
+                }
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(PipelineProgressBus.buildSanitizedDiagnostic(job)))
+                    },
+                    border = BorderStroke(1.dp, DowniPalette.BorderBright),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("btn_copy_diag_${job.id}")
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = DowniPalette.TextSecondary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Copy Diagnostic", color = DowniPalette.TextSecondary)
                 }
                 TextButton(onClick = onDismiss) {
                     Text("Dismiss", color = DowniPalette.TextSecondary)

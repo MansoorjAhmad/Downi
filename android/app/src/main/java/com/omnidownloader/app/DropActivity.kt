@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.omnidownloader.app.engine.DownloadCoordinator
 import com.omnidownloader.app.engine.EnqueueStatus
+import com.omnidownloader.app.engine.ShieldAdvisor
+import com.omnidownloader.app.engine.ShieldTier
 import com.omnidownloader.app.ui.components.DowniFilterChip
 import com.omnidownloader.app.ui.components.StatusPill
 import com.omnidownloader.app.ui.components.accessibleTapTarget
@@ -170,6 +172,21 @@ class DropActivity : ComponentActivity() {
                                 }
                             }
 
+                            Spacer(Modifier.height(DowniSpacing.sm))
+                            val dropAdvisor = remember(platform, selectedFormat) {
+                                ShieldAdvisor.recommend(
+                                    platform = platform,
+                                    isAudio = selectedFormat == "audio",
+                                    durationSec = 30L,
+                                    heightPx = if (selectedFormat == "720p") 720 else 1080
+                                )
+                            }
+                            StatusPill(
+                                text = dropAdvisor.chipText,
+                                color = if (dropAdvisor.recommendedTier == ShieldTier.DEEP_ULTRA) DowniPalette.Lime else DowniPalette.Success,
+                                background = if (dropAdvisor.recommendedTier == ShieldTier.DEEP_ULTRA) DowniPalette.LimeDim else DowniPalette.SuccessDim,
+                                showDot = true
+                            )
                             Spacer(Modifier.height(DowniSpacing.md))
                             Button(
                                 onClick = {

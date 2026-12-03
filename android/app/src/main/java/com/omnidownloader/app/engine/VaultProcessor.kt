@@ -11,6 +11,7 @@ import com.omnidownloader.app.MediaStoreSaver
 import com.omnidownloader.app.data.DowniDatabase
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.JobStatus
+import com.omnidownloader.app.service.DowniDownloadService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,18 +34,56 @@ object VaultProcessor {
             val inputFile = File(workDir, "input.$ext")
             copyUriToFile(appCtx, Uri.parse(source.mediaUri), inputFile)
 
-            val outcome = MediaStoreSaver.applyShieldIfEnabled(
-                inputFile,
-                source.title.ifBlank { "Video" },
-                ext,
-                true,
-                source.formatId.ifBlank { "best" },
-                normalizedTier
-            ) { false }
+            val jobTitle = source.title.ifBlank { "Video" }
+            DowniDownloadService.ensureRunning(appCtx, source.id, jobTitle)
+            var receiptJson = ""
+            val outcome = if (normalizedTier == "deep" && ext == "mp4") {
+                val ultraOut = File(workDir, "ultra_out.mp4")
+                val uo = DeepShieldUltraProcessor.process(
+                    context = appCtx,
+                    inputFile = inputFile,
+                    outputFile = ultraOut,
+                    onProgress = { pct, eta ->
+                        PipelineProgressBus.emit(
+                            jobId = source.id,
+                            title = jobTitle,
+                            phase = PipelinePhase.ShieldingUltra(pct, eta),
+                            overallPercent = pct
+                        )
+                    }
+                )
+                receiptJson = uo.receipt.toJson()
+                val vRes = com.omnidownloader.app.VideoUniquifier.Result(
+                    true,
+                    uo.file,
+                    "mp4",
+                    "video/mp4",
+                    if (uo.usedUltra) "deep" else uo.receipt.pipelinePath,
+                    uo.receipt.bitstreamMode,
+                    uo.receipt.beforeSha256Prefix,
+                    uo.receipt.afterSha256Prefix
+                )
+                MediaStoreSaver.ShieldOutcome(uo.file, "mp4", vRes, true)
+            } else {
+                PipelineProgressBus.emit(
+                    jobId = source.id,
+                    title = jobTitle,
+                    phase = PipelinePhase.ShieldingS2("ATOMS → SEI → D-003"),
+                    overallPercent = 50
+                )
+                MediaStoreSaver.applyShieldIfEnabled(
+                    inputFile,
+                    jobTitle,
+                    ext,
+                    true,
+                    source.formatId.ifBlank { "best" },
+                    normalizedTier
+                ) { false }
+            }
 
             val outBytes = outcome.fileToSave.length()
             val labelSuffix = if (normalizedTier == "deep") "Deep" else "Shield"
-            val newTitle = "${source.title.ifBlank { "Video" }} ($labelSuffix)"
+            val newTitle = "$jobTitle ($labelSuffix)"
             val saveOutcome = MediaStoreSaver.saveToGallery(appCtx, outcome.fileToSave, newTitle, outcome.ext)
 
             val newJob = DownloadJobEntity(
@@ -66,13 +105,15 @@ object VaultProcessor {
                 shieldMode = outcome.result?.mode ?: "",
                 shieldReason = outcome.result?.reason ?: "",
                 shieldInputSha = outcome.result?.inputSha256 ?: "",
-                shieldOutputSha = outcome.result?.outputSha256 ?: ""
+                shieldOutputSha = outcome.result?.outputSha256 ?: "",
+                shieldReceiptJson = receiptJson
             )
             DowniDatabase.get(appCtx).downloadJobDao().upsert(newJob)
             Result.success(newJob)
         } catch (t: Throwable) {
             Result.failure(t)
         } finally {
+            PipelineProgressBus.clear(source.id)
             workDir.deleteRecursively()
         }
     }

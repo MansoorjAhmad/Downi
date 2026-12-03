@@ -22,10 +22,12 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.omnidownloader.app.engine.DeepShieldUltraProcessor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 data class MediaPlaybackState(
@@ -109,6 +111,7 @@ class DowniMediaService : MediaSessionService() {
             .also { it.addListener(playerListener) }
 
         player = exo
+        activePlayerRef = WeakReference(exo)
         mediaSession = MediaSession.Builder(this, exo).build()
     }
 
@@ -131,13 +134,22 @@ class DowniMediaService : MediaSessionService() {
             mediaSession = null
         }
         player = null
+        activePlayerRef = null
         _playbackState.value = MediaPlaybackState()
         super.onDestroy()
     }
 
     companion object {
+        @Volatile
+        private var activePlayerRef: WeakReference<ExoPlayer>? = null
         private val _playbackState = MutableStateFlow(MediaPlaybackState())
         val playbackState: StateFlow<MediaPlaybackState> = _playbackState.asStateFlow()
+
+        fun setShieldPreviewEffects(enabled: Boolean) {
+            val exo = activePlayerRef?.get() ?: return
+            val effects = if (enabled) DeepShieldUltraProcessor.createPreviewVideoEffects() else emptyList()
+            runCatching { exo.setVideoEffects(effects) }
+        }
 
         private fun updateState(transform: (MediaPlaybackState) -> MediaPlaybackState) {
             _playbackState.update(transform)

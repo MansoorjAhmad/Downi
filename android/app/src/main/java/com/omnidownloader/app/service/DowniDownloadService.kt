@@ -25,11 +25,14 @@ import com.omnidownloader.app.MediaStoreSaver
 import com.omnidownloader.app.R
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.engine.DownloadCoordinator
+import com.omnidownloader.app.engine.PipelineProgressBus
+import com.omnidownloader.app.engine.PipelineProgressState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,6 +42,8 @@ class DowniDownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private val secondaryIds = ConcurrentHashMap.newKeySet<Int>()
+    private val lastNotifPostMs = ConcurrentHashMap<Int, Long>()
+    private val lastNotifPhase = ConcurrentHashMap<Int, String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -47,20 +52,73 @@ class DowniDownloadService : Service() {
         startForegroundSafe(buildJobNotification("Preparing download…", "", 0, null))
 
         serviceScope.launch {
-            DownloadCoordinator.observeActiveJobs(applicationContext).collectLatest { active ->
-                if (active.isEmpty()) {
+            combine(
+                DownloadCoordinator.observeActiveJobs(applicationContext),
+                PipelineProgressBus.states
+            ) { active, busStates ->
+                active to busStates
+            }.collectLatest { (active, busStates) ->
+                val activeBusWork = busStates.values.firstOrNull()
+                if (active.isEmpty() && activeBusWork == null) {
                     sweepSecondaryNotifications()
+                    lastNotifPostMs.clear()
+                    lastNotifPhase.clear()
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
+                } else if (active.isEmpty() && activeBusWork != null) {
+                    // Vault escalation running in background: mirror Shield progress to notification shade.
+                    val now = System.currentTimeMillis()
+                    val phaseTag = "${activeBusWork.jobId}:${activeBusWork.phase::class.simpleName}"
+                    val phaseChanged = lastNotifPhase[FG_NOTIFICATION_ID] != phaseTag
+                    if (PipelineProgressBus.shouldPostNotification(
+                            lastPostedMs = lastNotifPostMs[FG_NOTIFICATION_ID] ?: 0L,
+                            nowMs = now,
+                            phaseChanged = phaseChanged,
+                            isTerminal = false
+                        )
+                    ) {
+                        lastNotifPostMs[FG_NOTIFICATION_ID] = now
+                        lastNotifPhase[FG_NOTIFICATION_ID] = phaseTag
+                        startForegroundSafe(
+                            buildJobNotification(
+                                title = activeBusWork.notificationHeader(),
+                                subtext = activeBusWork.notificationSubtext(),
+                                progress = activeBusWork.overallPercent,
+                                cancelJobId = null,
+                                isBatch = false
+                            )
+                        )
+                    }
                 } else {
                     val nm = NotificationManagerCompat.from(this@DowniDownloadService)
                     val canPost = canPostNotifications(this@DowniDownloadService)
+                    val now = System.currentTimeMillis()
                     val primary = active.first()
-                    val primaryTitle = buildNotificationTitle(primary, active.size)
-                    val primarySub = buildNotificationSubtext(primary)
-                    val primaryNotif = buildJobNotification(primaryTitle, primarySub, primary.progress, primary.id)
-                    startForegroundSafe(primaryNotif)
+                    val primaryState = busStates[primary.id]
+                    val primaryPhaseTag = "${primary.id}:${primaryState?.phase?.let { it::class.simpleName } ?: primary.status.name}"
+                    val primaryPhaseChanged = lastNotifPhase[FG_NOTIFICATION_ID] != primaryPhaseTag
+                    if (PipelineProgressBus.shouldPostNotification(
+                            lastPostedMs = lastNotifPostMs[FG_NOTIFICATION_ID] ?: 0L,
+                            nowMs = now,
+                            phaseChanged = primaryPhaseChanged,
+                            isTerminal = primary.status.isTerminal
+                        )
+                    ) {
+                        lastNotifPostMs[FG_NOTIFICATION_ID] = now
+                        lastNotifPhase[FG_NOTIFICATION_ID] = primaryPhaseTag
+                        val primaryTitle = buildNotificationTitle(primary, primaryState, active.size)
+                        val primarySub = primaryState?.notificationSubtext() ?: buildNotificationSubtext(primary)
+                        val primaryPct = primaryState?.overallPercent ?: primary.progress
+                        val primaryNotif = buildJobNotification(
+                            title = primaryTitle,
+                            subtext = primarySub,
+                            progress = primaryPct,
+                            cancelJobId = primary.id,
+                            isBatch = active.size > 1
+                        )
+                        startForegroundSafe(primaryNotif)
+                    }
 
                     // Show individual progress notifications for additional concurrent jobs
                     val activeSecondary = mutableSetOf<Int>()
@@ -69,14 +127,30 @@ class DowniDownloadService : Service() {
                             val nid = secondaryNotificationId(job.id)
                             activeSecondary.add(nid)
                             secondaryIds.add(nid)
-                            val sub = buildNotificationSubtext(job)
-                            val n = buildJobNotification(
-                                title = job.title.ifBlank { job.statusText }.take(48),
-                                subtext = sub,
-                                progress = job.progress,
-                                cancelJobId = job.id
-                            )
-                            nm.notify(nid, n)
+                            val st = busStates[job.id]
+                            val phaseTag = st?.phase?.let { it::class.simpleName } ?: job.status.name
+                            val phaseChanged = lastNotifPhase[nid] != phaseTag
+                            if (PipelineProgressBus.shouldPostNotification(
+                                    lastPostedMs = lastNotifPostMs[nid] ?: 0L,
+                                    nowMs = now,
+                                    phaseChanged = phaseChanged,
+                                    isTerminal = job.status.isTerminal
+                                )
+                            ) {
+                                lastNotifPostMs[nid] = now
+                                lastNotifPhase[nid] = phaseTag
+                                val title = st?.notificationHeader() ?: job.title.ifBlank { job.statusText }.take(48)
+                                val sub = st?.notificationSubtext() ?: buildNotificationSubtext(job)
+                                val pct = st?.overallPercent ?: job.progress
+                                val n = buildJobNotification(
+                                    title = title,
+                                    subtext = sub,
+                                    progress = pct,
+                                    cancelJobId = job.id,
+                                    isBatch = false
+                                )
+                                nm.notify(nid, n)
+                            }
                         }
                     }
                     // Clear secondary notifications for jobs that completed/cancelled
@@ -84,6 +158,8 @@ class DowniDownloadService : Service() {
                     toRemove.forEach { nid ->
                         nm.cancel(nid)
                         secondaryIds.remove(nid)
+                        lastNotifPostMs.remove(nid)
+                        lastNotifPhase.remove(nid)
                     }
                 }
             }
@@ -97,6 +173,9 @@ class DowniDownloadService : Service() {
                 if (!jobId.isNullOrBlank()) {
                     DownloadCoordinator.cancel(applicationContext, jobId)
                 }
+            }
+            ACTION_CANCEL_BATCH -> {
+                DownloadCoordinator.cancelAll(applicationContext)
             }
             ACTION_RETRY_JOB -> {
                 val url = intent.getStringExtra(EXTRA_URL)
@@ -141,9 +220,18 @@ class DowniDownloadService : Service() {
         }
     }
 
-    private fun buildNotificationTitle(job: DownloadJobEntity, totalActive: Int): String {
-        val base = job.title.ifBlank { job.statusText }.take(46)
-        return if (totalActive > 1) "$base (+${totalActive - 1})" else base
+    private fun buildNotificationTitle(
+        job: DownloadJobEntity,
+        state: PipelineProgressState?,
+        totalActive: Int
+    ): String {
+        val phaseHeader = state?.notificationHeader()
+        val base = if (!phaseHeader.isNullOrBlank()) {
+            phaseHeader
+        } else {
+            job.title.ifBlank { job.statusText }.take(46)
+        }
+        return if (totalActive > 1) "Batch ${totalActive} active · $base" else base
     }
 
     private fun buildNotificationSubtext(job: DownloadJobEntity): String {
@@ -165,7 +253,8 @@ class DowniDownloadService : Service() {
         title: String,
         subtext: String,
         progress: Int,
-        cancelJobId: String?
+        cancelJobId: String?,
+        isBatch: Boolean = false
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -194,16 +283,16 @@ class DowniDownloadService : Service() {
 
         if (!cancelJobId.isNullOrBlank()) {
             val cancelIntent = Intent(this, DowniDownloadService::class.java).apply {
-                action = ACTION_CANCEL_JOB
+                action = if (isBatch) ACTION_CANCEL_BATCH else ACTION_CANCEL_JOB
                 putExtra(EXTRA_JOB_ID, cancelJobId)
             }
             val cancelPending = PendingIntent.getService(
                 this,
-                cancelJobId.hashCode(),
+                if (isBatch) 9901 else cancelJobId.hashCode(),
                 cancelIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "Cancel", cancelPending)
+            builder.addAction(0, if (isBatch) "Cancel Batch" else "Cancel", cancelPending)
         }
 
         return builder.build()
@@ -254,6 +343,7 @@ class DowniDownloadService : Service() {
         private const val CHANNEL_ALERTS = "downi_alerts"
         private const val FG_NOTIFICATION_ID = 4811
         private const val ACTION_CANCEL_JOB = "com.omnidownloader.app.ACTION_CANCEL_JOB"
+        private const val ACTION_CANCEL_BATCH = "com.omnidownloader.app.ACTION_CANCEL_BATCH"
         private const val ACTION_RETRY_JOB = "com.omnidownloader.app.ACTION_RETRY_JOB"
         private const val EXTRA_JOB_ID = "jobId"
         private const val EXTRA_URL = "url"

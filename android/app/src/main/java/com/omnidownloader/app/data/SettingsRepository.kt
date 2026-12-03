@@ -21,6 +21,7 @@ data class AppSettings(
     val saveTreeUri: String = "",
     val saveTreeLabel: String = "Gallery / Movies & Music",
     val platformQualityMap: Map<String, String> = emptyMap(),
+    val platformShieldMap: Map<String, String> = emptyMap(),
     val metricsOptIn: Boolean = false,
     val onboardingDismissed: Boolean = false,
     val lastSeenVersionCode: Int = 0,
@@ -29,6 +30,11 @@ data class AppSettings(
     fun qualityForPlatform(platform: String): String {
         val key = platform.trim().lowercase()
         return platformQualityMap[key]?.takeIf { it.isNotBlank() } ?: oneTapQuality
+    }
+
+    fun shieldTierForPlatform(platform: String): String {
+        val key = platform.trim().lowercase()
+        return platformShieldMap[key]?.takeIf { it.isNotBlank() } ?: shieldTier
     }
 }
 
@@ -42,6 +48,7 @@ class SettingsRepository(private val context: Context) {
         val SAVE_TREE_URI = stringPreferencesKey("save_tree_uri")
         val SAVE_TREE_LABEL = stringPreferencesKey("save_tree_label")
         val PLATFORM_QUALITY_JSON = stringPreferencesKey("platform_quality_json")
+        val PLATFORM_SHIELD_JSON = stringPreferencesKey("platform_shield_json")
         val COOLDOWN_UNTIL_JSON = stringPreferencesKey("cooldown_until_json")
         val METRICS_OPT_IN = booleanPreferencesKey("metrics_opt_in")
         val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
@@ -57,6 +64,7 @@ class SettingsRepository(private val context: Context) {
             saveTreeUri = prefs[Keys.SAVE_TREE_URI] ?: "",
             saveTreeLabel = prefs[Keys.SAVE_TREE_LABEL] ?: "Gallery / Movies & Music",
             platformQualityMap = parseMap(prefs[Keys.PLATFORM_QUALITY_JSON].orEmpty()),
+            platformShieldMap = parseMap(prefs[Keys.PLATFORM_SHIELD_JSON].orEmpty()),
             metricsOptIn = prefs[Keys.METRICS_OPT_IN] ?: false,
             onboardingDismissed = prefs[Keys.ONBOARDING_DISMISSED] ?: false,
             lastSeenVersionCode = prefs[Keys.LAST_SEEN_VERSION_CODE] ?: 0,
@@ -112,6 +120,20 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLastSeenVersionCode(versionCode: Int) {
         context.downiDataStore.edit { it[Keys.LAST_SEEN_VERSION_CODE] = versionCode }
+    }
+
+    suspend fun setPlatformShield(platform: String, tier: String) {
+        if (platform.isBlank()) return
+        context.downiDataStore.edit { prefs ->
+            val map = parseMap(prefs[Keys.PLATFORM_SHIELD_JSON].orEmpty()).toMutableMap()
+            val key = platform.trim().lowercase()
+            if (tier.isBlank()) {
+                map.remove(key)
+            } else {
+                map[key] = DowniNativeUtils.normalizeShieldTier(tier)
+            }
+            prefs[Keys.PLATFORM_SHIELD_JSON] = serializeMap(map)
+        }
     }
 
     suspend fun setAutoUnique(enabled: Boolean) {

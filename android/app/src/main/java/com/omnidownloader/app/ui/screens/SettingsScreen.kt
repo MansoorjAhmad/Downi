@@ -72,6 +72,7 @@ fun SettingsScreen(
     enginePackStatus: String = "Bundled engine active",
     onToggleAutoUnique: (Boolean) -> Unit,
     onSelectShieldTier: (String) -> Unit,
+    onSelectPlatformShield: (String, String) -> Unit = { _, _ -> },
     onToggleClipboard: (Boolean) -> Unit,
     onSelectOneTapQuality: (String) -> Unit,
     onChooseFolder: () -> Unit,
@@ -158,13 +159,13 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Shield, contentDescription = null, tint = DowniPalette.Success, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(DowniSpacing.sm))
-                        Text("ANTI-REPOST SHIELD", style = MaterialTheme.typography.labelSmall, color = DowniPalette.Success)
+                        Text("STEALTH PASS", style = MaterialTheme.typography.labelSmall, color = DowniPalette.Success)
                     }
                     Switch(checked = settings.autoUnique, onCheckedChange = onToggleAutoUnique, colors = switchColors)
                 }
                 Spacer(Modifier.height(DowniSpacing.xs))
                 Text(
-                    "Standard S2+ guarantees unique file hash & metadata. Deep Creator adds hardware bitstream transcode.",
+                    "Standard S2+ (0 frames re-encoded) strips C2PA/XMP/EBML/SEI losslessly. Deep Ultra runs Media3 GPU + PCM renewal (opt-in).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = DowniPalette.TextSecondary
                 )
@@ -173,7 +174,7 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(DowniSpacing.md)) {
                         listOf(
                             "standard" to "Standard S2+",
-                            "deep" to "Deep Creator"
+                            "deep" to "Deep Ultra"
                         ).forEach { (tier, label) ->
                             val selected = settings.shieldTier == tier
                             Surface(
@@ -190,6 +191,57 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (selected) DowniPalette.Lime else DowniPalette.TextPrimary,
                                     modifier = Modifier.padding(vertical = DowniSpacing.md, horizontal = DowniSpacing.md)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(DowniSpacing.md))
+                    Text(
+                        "Per-Platform Rules (tap to cycle)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DowniPalette.TextSecondary
+                    )
+                    Spacer(Modifier.height(DowniSpacing.xs))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(DowniSpacing.xs)
+                    ) {
+                        listOf(
+                            "youtube" to "YT",
+                            "instagram" to "IG",
+                            "tiktok" to "TT",
+                            "twitter" to "X"
+                        ).forEach { (plat, shortLabel) ->
+                            val override = settings.platformShieldMap[plat]
+                            val tag = when (override) {
+                                "deep" -> "Ultra"
+                                "standard" -> "S2+"
+                                else -> "Auto"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (override != null) DowniPalette.LimeDim else DowniPalette.SurfaceElevated,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (override != null) DowniPalette.Lime else DowniPalette.Border
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .pressScale()
+                                    .clickable {
+                                        val next = when (override) {
+                                            null -> "standard"
+                                            "standard" -> "deep"
+                                            else -> ""
+                                        }
+                                        onSelectPlatformShield(plat, next)
+                                    }
+                            ) {
+                                Text(
+                                    "$shortLabel: $tag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (override != null) DowniPalette.Lime else DowniPalette.TextSecondary,
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
                                 )
                             }
                         }

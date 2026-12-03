@@ -6,6 +6,9 @@ import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.util.Log;
 
+import com.omnidownloader.app.engine.EbmlSanitizer;
+import com.omnidownloader.app.engine.NalUnitSanitizer;
+
 import java.io.File;
 import java.nio.ByteBuffer;
 
@@ -193,6 +196,10 @@ public final class VideoUniquifier {
                     if (IsoBmff.sanitizeMp4Atoms(identityTarget)) {
                         outSha = IsoBmff.computeSha256(identityTarget);
                     }
+                } else if (container == IsoBmff.ContainerType.WEBM) {
+                    if (!EbmlSanitizer.INSTANCE.sanitizeInPlace(identityTarget).isEmpty()) {
+                        outSha = IsoBmff.computeSha256(identityTarget);
+                    }
                 }
 
                 if (validateIdentityOutput(inputFile, identityTarget, inSha, outSha)) {
@@ -351,6 +358,7 @@ public final class VideoUniquifier {
 
             ByteBuffer buffer = ByteBuffer.allocateDirect(BUFFER_SIZE);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean isHevc = MediaFormat.MIMETYPE_VIDEO_HEVC.equalsIgnoreCase(vFormat.getString(MediaFormat.KEY_MIME));
 
             if (audioOut >= 0) {
                 boolean videoDone = false, audioDone = false;
@@ -372,11 +380,26 @@ public final class VideoUniquifier {
                     }
 
                     long sampleTime = cur.getSampleTime();
+                    ByteBuffer writeBuf = buffer;
+                    int writeSize = size;
+                    if (takeVideo && size > 0) {
+                        buffer.position(0);
+                        buffer.limit(size);
+                        NalUnitSanitizer.SanitizeResult san =
+                                NalUnitSanitizer.stripUnregisteredSei(buffer, size, isHevc);
+                        if (san.getStrippedSeiCount() > 0) {
+                            writeBuf = san.getBuffer();
+                            writeSize = writeBuf.remaining();
+                        } else {
+                            buffer.position(0);
+                            buffer.limit(size);
+                        }
+                    }
                     info.offset = 0;
-                    info.size = size;
+                    info.size = writeSize;
                     info.presentationTimeUs = Math.max(0L, sampleTime);
                     info.flags = cur.getSampleFlags();
-                    muxer.writeSampleData(outTrack, buffer, info);
+                    muxer.writeSampleData(outTrack, writeBuf, info);
                     cur.advance();
                 }
             } else {
@@ -386,11 +409,26 @@ public final class VideoUniquifier {
                     if (size < 0) break;
 
                     long sampleTime = videoExtractor.getSampleTime();
+                    ByteBuffer writeBuf = buffer;
+                    int writeSize = size;
+                    if (size > 0) {
+                        buffer.position(0);
+                        buffer.limit(size);
+                        NalUnitSanitizer.SanitizeResult san =
+                                NalUnitSanitizer.stripUnregisteredSei(buffer, size, isHevc);
+                        if (san.getStrippedSeiCount() > 0) {
+                            writeBuf = san.getBuffer();
+                            writeSize = writeBuf.remaining();
+                        } else {
+                            buffer.position(0);
+                            buffer.limit(size);
+                        }
+                    }
                     info.offset = 0;
-                    info.size = size;
+                    info.size = writeSize;
                     info.presentationTimeUs = Math.max(0L, sampleTime);
                     info.flags = videoExtractor.getSampleFlags();
-                    muxer.writeSampleData(videoOut, buffer, info);
+                    muxer.writeSampleData(videoOut, writeBuf, info);
                     videoExtractor.advance();
                 }
             }

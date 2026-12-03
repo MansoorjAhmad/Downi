@@ -309,7 +309,7 @@ object DownloadCoordinator {
                 formatId = effectiveFormat,
                 subtitles = subtitles,
                 subLang = subLang,
-                shieldTier = settings.shieldTier,
+                shieldTier = settings.shieldTierForPlatform(platform),
                 makeUnique = settings.autoUnique,
                 isDrop = isDrop,
                 status = JobStatus.QUEUED,
@@ -457,9 +457,18 @@ object DownloadCoordinator {
             updatedAt = System.currentTimeMillis()
         )
         dao.upsert(current)
+        PipelineProgressBus.emit(
+            jobId = initial.id,
+            title = initial.title.ifBlank { initial.url },
+            phase = PipelinePhase.Resolving,
+            overallPercent = 2,
+            shieldEnabled = initial.makeUnique
+        )
 
         val workDir = File(File(context.cacheDir, "DowniEngine"), initial.id)
         var lastPersistMs = 0L
+        var smoothedSpeedBps = 0.0
+        var highestOverallPct = 1
         // Q6: once the engine returns, no queued RUNNING write may land on top
         // of MERGING / SHIELDING / SAVING / COMPLETED.
         val acceptProgress = AtomicBoolean(true)
@@ -476,17 +485,51 @@ object DownloadCoordinator {
                 val now = System.currentTimeMillis()
                 if (now - lastPersistMs < 350L && percent < 95.0) return
                 lastPersistMs = now
+
+                if (speedBytesPerSec > 0.0) {
+                    smoothedSpeedBps = if (smoothedSpeedBps <= 0.0) {
+                        speedBytesPerSec
+                    } else {
+                        (0.25 * speedBytesPerSec) + (0.75 * smoothedSpeedBps)
+                    }
+                }
+                val smoothedEtaSec = if (totalBytes > downloadedBytes && smoothedSpeedBps > 1024.0) {
+                    ((totalBytes - downloadedBytes) / smoothedSpeedBps).toLong().coerceAtLeast(1L)
+                } else {
+                    etaSeconds.coerceAtLeast(0L)
+                }
+                val fetchCeiling = if (initial.makeUnique) 75.0 else 86.0
+                val rawOverall = ((percent.coerceIn(0.0, 100.0) / 100.0) * fetchCeiling)
+                    .toInt()
+                    .coerceIn(1, fetchCeiling.toInt())
+                if (rawOverall > highestOverallPct) {
+                    highestOverallPct = rawOverall
+                }
+                val unifiedPct = highestOverallPct
+
                 val snapshot = current.copy(
                     status = JobStatus.RUNNING,
-                    progress = percent.toInt().coerceIn(0, 95),
+                    progress = unifiedPct,
                     downloadedBytes = downloadedBytes,
                     totalBytes = totalBytes,
-                    speedBps = speedBytesPerSec,
-                    etaSec = etaSeconds,
-                    statusText = "Downloading…",
+                    speedBps = smoothedSpeedBps,
+                    etaSec = smoothedEtaSec,
+                    statusText = "Fetching…",
                     updatedAt = now
                 )
                 current = snapshot
+                PipelineProgressBus.emit(
+                    jobId = initial.id,
+                    title = current.title.ifBlank { initial.url },
+                    phase = PipelinePhase.Fetching(
+                        downloadedBytes = downloadedBytes,
+                        totalBytes = totalBytes,
+                        speedBytesPerSec = smoothedSpeedBps.toLong(),
+                        etaSec = smoothedEtaSec.toInt()
+                    ),
+                    overallPercent = unifiedPct,
+                    shieldEnabled = initial.makeUnique
+                )
                 // Immutable snapshot + single writer: ordered, monotonic writes.
                 scope.launch(progressWriter) {
                     if (acceptProgress.get()) dao.upsert(snapshot)
@@ -529,6 +572,13 @@ object DownloadCoordinator {
                 updatedAt = System.currentTimeMillis()
             )
             dao.upsert(current)
+        PipelineProgressBus.emit(
+            jobId = initial.id,
+            title = initial.title.ifBlank { initial.url },
+            phase = PipelinePhase.Resolving,
+            overallPercent = 2,
+            shieldEnabled = initial.makeUnique
+        )
 
             val videoPart = File(result.videoPath)
             val audioPart = File(result.audioPath)
@@ -584,21 +634,66 @@ object DownloadCoordinator {
                 userTrimStartMs = editOpts.userTrimStartMs,
                 userTrimEndMs = editOpts.userTrimEndMs,
                 skipSegments = skipSegments,
-                isCancelled = { cancelFlag.get() }
+                isCancelled = { cancelFlag.get() },
+                onShieldUltraProgress = { pct, eta ->
+                    val overall = 80 + ((pct * 16) / 100)
+                    PipelineProgressBus.emit(
+                        jobId = initial.id,
+                        title = title.ifBlank { initial.url },
+                        phase = PipelinePhase.ShieldingUltra(pct, eta),
+                        overallPercent = overall.coerceIn(80, 96)
+                    )
+                }
             ),
             hooks = pipelineHooks,
             onStage = { stage ->
                 when (stage) {
+                    PipelineStage.TRIM_AND_CUT -> {
+                        PipelineProgressBus.emit(
+                            jobId = initial.id,
+                            title = title.ifBlank { initial.url },
+                            phase = PipelinePhase.MuxingAndTrimming("Muxing + Trim"),
+                            overallPercent = if (initial.makeUnique) 78 else 90,
+                            shieldEnabled = initial.makeUnique
+                        )
+                    }
                     PipelineStage.SHIELD -> if (initial.makeUnique && !isAudio && !isImage) {
+                        val isUltra = initial.shieldTier.equals("deep", ignoreCase = true)
+                        PipelineProgressBus.emit(
+                            jobId = initial.id,
+                            title = title.ifBlank { initial.url },
+                            phase = if (isUltra) {
+                                PipelinePhase.ShieldingUltra(0, 0)
+                            } else {
+                                PipelinePhase.ShieldingS2("ATOMS → SEI → D-003")
+                            },
+                            overallPercent = 82
+                        )
                         current = current.copy(
                             status = JobStatus.SHIELDING,
-                            progress = 97,
-                            statusText = "Applying Anti-Repost Shield…",
+                            progress = 82,
+                            statusText = if (isUltra) "Deep Ultra…" else "Applying Standard S2+…",
                             updatedAt = System.currentTimeMillis()
                         )
                         withContext(progressWriter) { dao.upsert(current) }
                     }
+                    PipelineStage.D003_VALIDATE -> {
+                        PipelineProgressBus.emit(
+                            jobId = initial.id,
+                            title = title.ifBlank { initial.url },
+                            phase = PipelinePhase.VerifyingD003,
+                            overallPercent = 97,
+                            shieldEnabled = initial.makeUnique
+                        )
+                    }
                     PipelineStage.MEDIASTORE_SAVE -> {
+                        PipelineProgressBus.emit(
+                            jobId = initial.id,
+                            title = title.ifBlank { initial.url },
+                            phase = PipelinePhase.VerifyingD003,
+                            overallPercent = 98,
+                            shieldEnabled = initial.makeUnique
+                        )
                         current = current.copy(
                             status = JobStatus.SAVING,
                             progress = 98,
@@ -653,9 +748,11 @@ object DownloadCoordinator {
             shieldReason = uRes?.reason ?: "",
             shieldInputSha = uRes?.inputSha256 ?: "",
             shieldOutputSha = uRes?.outputSha256 ?: "",
+            shieldReceiptJson = pipelineResult.shieldReceipt?.toJson().orEmpty(),
             updatedAt = System.currentTimeMillis()
         )
         dao.upsert(completed)
+        PipelineProgressBus.clear(initial.id)
         LocalMetrics.record("job_completed", initial.platform)
         Log.i(TAG, "Saved ${initial.id} -> ${saveOutcome.destinationLabel}")
 
@@ -681,6 +778,7 @@ object DownloadCoordinator {
     ) {
         val rawMsg = t.message ?: "Unknown download error"
         val cause = EngineError.cause(rawMsg)
+        PipelineProgressBus.clear(entity.id)
         if (cause == "rate_limited") {
             val until = System.currentTimeMillis() + 60_000L
             platformCooldownUntil[entity.platform.lowercase()] = until
@@ -716,6 +814,7 @@ object DownloadCoordinator {
     }
 
     private suspend fun markCancelled(context: Context, jobId: String, isDrop: Boolean, title: String) {
+        PipelineProgressBus.clear(jobId)
         val dao = DowniDatabase.get(context).downloadJobDao()
         val existing = dao.getById(jobId)
         if (existing != null) {
