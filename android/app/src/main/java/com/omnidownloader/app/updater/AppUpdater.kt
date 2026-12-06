@@ -9,6 +9,7 @@ import com.omnidownloader.app.BuildConfig
 import com.omnidownloader.app.DowniNativeUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -50,44 +51,104 @@ object AppUpdater {
     }?.uppercase()
 
     suspend fun checkLatest(): ReleaseInfo? = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
+        val apiReq = Request.Builder()
             .url("https://api.github.com/repos/$GITHUB_REPO/releases/latest")
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("Accept", "application/vnd.github+json")
+            .header("Cache-Control", "no-cache")
             .header("User-Agent", "DOWNI/${BuildConfig.VERSION_NAME}")
             .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext null
-            val body = resp.body?.string() ?: return@withContext null
-            val json = JSONObject(body)
-            val tag = json.optString("tag_name", "").removePrefix("v").trim()
-            val assets = json.optJSONArray("assets") ?: return@withContext null
-            var apkUrl = ""
-            var checksumUrl = ""
-            for (i in 0 until assets.length()) {
-                val a = assets.optJSONObject(i) ?: continue
-                val name = a.optString("name", "")
-                val dl = a.optString("browser_download_url", "")
-                if (!DowniNativeUtils.isAllowedUpdateUrl(dl)) continue
-                when {
-                    name.endsWith(".apk", ignoreCase = true) && apkUrl.isBlank() -> apkUrl = dl
-                    name.endsWith(".sha256", ignoreCase = true) && checksumUrl.isBlank() -> checksumUrl = dl
+        runCatching {
+            client.newCall(apiReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                val json = JSONObject(body)
+                val rawTag = json.optString("tag_name", "").trim()
+                val tag = rawTag.removePrefix("v").removePrefix("V").trim()
+                val assets = json.optJSONArray("assets") ?: return@use null
+                var apkUrl = ""
+                var checksumUrl = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name", "")
+                    val dl = a.optString("browser_download_url", "")
+                    if (!DowniNativeUtils.isAllowedUpdateUrl(dl)) continue
+                    when {
+                        name.endsWith(".apk", ignoreCase = true) && apkUrl.isBlank() -> apkUrl = dl
+                        name.endsWith(".sha256", ignoreCase = true) && checksumUrl.isBlank() -> checksumUrl = dl
+                    }
                 }
+                if (tag.isBlank() || apkUrl.isBlank()) return@use null
+
+                val notes = json.optString("body", "")
+                val expected = fetchChecksum(checksumUrl) ?: parseSha256(notes)
+                    ?: throw SecurityException("This release publishes no SHA-256 checksum. Refusing to update.")
+
+                ReleaseInfo(
+                    versionName = tag,
+                    apkUrl = apkUrl,
+                    notes = notes,
+                    isNewer = isNewerVersion(tag, BuildConfig.VERSION_NAME),
+                    expectedSha256 = expected
+                )
             }
-            if (tag.isBlank() || apkUrl.isBlank()) return@withContext null
+        }.getOrNull() ?: checkLatestViaWebFallback()
+    }
 
-            val notes = json.optString("body", "")
-            // Fail closed: never offer an update we cannot verify.
-            val expected = fetchChecksum(checksumUrl) ?: parseSha256(notes)
-                ?: throw SecurityException("This release publishes no SHA-256 checksum. Refusing to update.")
-
-            ReleaseInfo(
-                versionName = tag,
-                apkUrl = apkUrl,
-                notes = notes,
-                isNewer = isNewerVersion(tag, BuildConfig.VERSION_NAME),
-                expectedSha256 = expected
-            )
+    /**
+     * Rate-limit-free fallback when api.github.com returns 403/429 on shared carrier IPs.
+     * Resolves /releases/latest -> /releases/tag/<tag> and parses /releases/expanded_assets/<tag>,
+     * keeping DowniNativeUtils.isAllowedUpdateUrl + SHA-256 + cert pinning intact.
+     */
+    private suspend fun checkLatestViaWebFallback(): ReleaseInfo? = withContext(Dispatchers.IO) {
+        val latestReq = Request.Builder()
+            .url("https://github.com/$GITHUB_REPO/releases/latest")
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("User-Agent", "DOWNI/${BuildConfig.VERSION_NAME}")
+            .build()
+        val rawTag = client.newCall(latestReq).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext null
+            val finalPath = resp.request.url.encodedPath
+            val marker = "/releases/tag/"
+            val idx = finalPath.indexOf(marker)
+            if (idx < 0) return@withContext null
+            finalPath.substring(idx + marker.length).trim('/')
         }
+        if (rawTag.isBlank()) return@withContext null
+        val tag = rawTag.removePrefix("v").removePrefix("V").trim()
+
+        val assetsReq = Request.Builder()
+            .url("https://github.com/$GITHUB_REPO/releases/expanded_assets/$rawTag")
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("User-Agent", "DOWNI/${BuildConfig.VERSION_NAME}")
+            .build()
+        val html = client.newCall(assetsReq).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext null
+            resp.body?.string().orEmpty()
+        }
+        val hrefRegex = Regex("""href=["']([^"']*?/releases/download/[^"']+)["']""")
+        var apkUrl = ""
+        var checksumUrl = ""
+        for (m in hrefRegex.findAll(html)) {
+            val rawHref = m.groupValues[1]
+            val fullUrl = if (rawHref.startsWith("http")) rawHref else "https://github.com$rawHref"
+            if (!DowniNativeUtils.isAllowedUpdateUrl(fullUrl)) continue
+            when {
+                fullUrl.endsWith(".apk", ignoreCase = true) && apkUrl.isBlank() -> apkUrl = fullUrl
+                fullUrl.endsWith(".sha256", ignoreCase = true) && checksumUrl.isBlank() -> checksumUrl = fullUrl
+            }
+        }
+        if (apkUrl.isBlank()) return@withContext null
+        val expected = fetchChecksum(checksumUrl)
+            ?: throw SecurityException("This release publishes no SHA-256 checksum. Refusing to update.")
+
+        ReleaseInfo(
+            versionName = tag,
+            apkUrl = apkUrl,
+            notes = "",
+            isNewer = isNewerVersion(tag, BuildConfig.VERSION_NAME),
+            expectedSha256 = expected
+        )
     }
 
     private suspend fun fetchChecksum(url: String): String? = withContext(Dispatchers.IO) {
@@ -179,9 +240,10 @@ object AppUpdater {
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02X".format(it.toInt() and 0xFF) }
 
-    private fun isNewerVersion(remote: String, local: String): Boolean {
-        val r = remote.split(".").mapNotNull { it.toIntOrNull() }
-        val l = local.split(".").mapNotNull { it.toIntOrNull() }
+    internal fun isNewerVersion(remote: String, local: String): Boolean {
+        val numRegex = Regex("""\d+""")
+        val r = numRegex.findAll(remote).mapNotNull { it.value.toIntOrNull() }.take(4).toList()
+        val l = numRegex.findAll(local).mapNotNull { it.value.toIntOrNull() }.take(4).toList()
         val max = maxOf(r.size, l.size)
         for (i in 0 until max) {
             val rv = r.getOrElse(i) { 0 }

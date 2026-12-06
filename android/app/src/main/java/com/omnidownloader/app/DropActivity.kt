@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,36 +22,44 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.omnidownloader.app.data.QuickMetadataPeek
+import com.omnidownloader.app.data.QuickPreview
 import com.omnidownloader.app.engine.DownloadCoordinator
 import com.omnidownloader.app.engine.EnqueueStatus
+import com.omnidownloader.app.engine.FormatOption
 import com.omnidownloader.app.engine.ShieldAdvisor
 import com.omnidownloader.app.engine.ShieldTier
-import com.omnidownloader.app.ui.components.DowniFilterChip
-import com.omnidownloader.app.ui.components.StatusPill
 import com.omnidownloader.app.ui.components.accessibleTapTarget
-import com.omnidownloader.app.ui.components.platformAccentColor
+import com.omnidownloader.app.ui.spatial.SpatialCaptureButton
+import com.omnidownloader.app.ui.spatial.SpatialQualityPillBar
+import com.omnidownloader.app.ui.spatial.spatialGlass
 import com.omnidownloader.app.ui.theme.DowniPalette
 import com.omnidownloader.app.ui.theme.DowniSpacing
 import com.omnidownloader.app.ui.theme.DowniTheme
@@ -61,8 +68,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * DowniDrop Ghost Sheet (Slice 3B) — lightweight translucent share overlay
- * (taskAffinity="", noHistory, excluded from recents) in OLED Obsidian + Electric Lime.
+ * DowniDrop Spatial Glass Overlay — lightweight translucent share sheet
+ * (taskAffinity="", noHistory, excluded from recents) matching v4.3 Spatial Glass.
  */
 class DropActivity : ComponentActivity() {
 
@@ -78,155 +85,219 @@ class DropActivity : ComponentActivity() {
 
         val platform = ExternalEntrySanitizer.detectPlatform(url)
         val label = ExternalEntrySanitizer.platformLabel(platform)
+        val dropFormats = listOf(
+            FormatOption("bestvideo[height<=2160]+bestaudio/best", "2160p", "4K", ""),
+            FormatOption("bestvideo[height<=1080]+bestaudio/best", "1080p", "FHD", ""),
+            FormatOption("bestvideo[height<=720]+bestaudio/best", "720p", "HD", ""),
+            FormatOption("bestaudio/best", "Audio", "OPUS", "", isAudio = true)
+        )
 
         setContent {
             DowniTheme {
-                var selectedFormat by remember { mutableStateOf("best") }
+                var selectedIdx by remember { mutableIntStateOf(0) }
                 var busy by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
                 val haptic = LocalHapticFeedback.current
 
+                var quickPreview by remember(url) {
+                    val ytId = QuickMetadataPeek.extractYouTubeId(url)
+                    mutableStateOf(
+                        if (ytId != null) {
+                            QuickPreview(thumbnailUrl = "https://i.ytimg.com/vi/$ytId/hqdefault.jpg")
+                        } else {
+                            QuickPreview()
+                        }
+                    )
+                }
+                LaunchedEffect(url) {
+                    quickPreview = QuickMetadataPeek.fetch(url)
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .background(Color.Black.copy(alpha = 0.62f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { finishAndRemoveTask() },
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                        color = DowniPalette.Surface,
-                        border = BorderStroke(1.dp, DowniPalette.BorderBright),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .spatialGlass(
+                                hazeState = null,
+                                shape = RoundedCornerShape(28.dp),
+                                tintAlpha = 0.86f,
+                                highlightLime = true
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {}
+                            .padding(DowniSpacing.lg)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(DowniSpacing.lg)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    StatusPill(
-                                        text = label.uppercase(),
-                                        color = platformAccentColor(platform),
-                                        background = DowniPalette.SurfaceHighlight,
-                                        showDot = true
-                                    )
-                                    Spacer(Modifier.width(DowniSpacing.sm))
-                                    Text(
-                                        "DowniDrop",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { finishAndRemoveTask() },
-                                    modifier = Modifier.accessibleTapTarget()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = DowniPalette.Lime.copy(alpha = 0.14f)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = "Close",
-                                        tint = DowniPalette.TextSecondary
+                                    Text(
+                                        text = label.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DowniPalette.Lime,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
-                            }
-
-                            Spacer(Modifier.height(DowniSpacing.xs))
-                            Text(
-                                text = url,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DowniPalette.TextSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Spacer(Modifier.height(DowniSpacing.md))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(DowniSpacing.xs)
-                            ) {
-                                listOf(
-                                    "best" to "Best",
-                                    "1080p" to "1080p",
-                                    "720p" to "720p",
-                                    "audio" to "M4A"
-                                ).forEach { (id, text) ->
-                                    DowniFilterChip(
-                                        label = text,
-                                        selected = selectedFormat == id,
-                                        onClick = { selectedFormat = id }
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(DowniSpacing.sm))
-                            val dropAdvisor = remember(platform, selectedFormat) {
-                                ShieldAdvisor.recommend(
-                                    platform = platform,
-                                    isAudio = selectedFormat == "audio",
-                                    durationSec = 30L,
-                                    heightPx = if (selectedFormat == "720p") 720 else 1080
+                                Spacer(Modifier.width(DowniSpacing.sm))
+                                Text(
+                                    text = "DowniDrop",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DowniPalette.TextPrimary
                                 )
                             }
-                            StatusPill(
-                                text = dropAdvisor.chipText,
-                                color = if (dropAdvisor.recommendedTier == ShieldTier.DEEP_ULTRA) DowniPalette.Lime else DowniPalette.Success,
-                                background = if (dropAdvisor.recommendedTier == ShieldTier.DEEP_ULTRA) DowniPalette.LimeDim else DowniPalette.SuccessDim,
-                                showDot = true
-                            )
-                            Spacer(Modifier.height(DowniSpacing.md))
-                            Button(
-                                onClick = {
-                                    if (busy) return@Button
-                                    busy = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    scope.launch {
-                                        val outcome = withContext(Dispatchers.IO) {
-                                            DownloadCoordinator.enqueueChecked(
-                                                context = applicationContext,
-                                                url = url,
-                                                formatId = selectedFormat,
-                                                platform = platform,
-                                                isDrop = true
-                                            )
-                                        }
-                                        val msg = when (outcome.status) {
-                                            EnqueueStatus.QUEUED -> "⚡ DowniDrop: grabbing $label…"
-                                            EnqueueStatus.DUPLICATE_ACTIVE -> "⚡ DowniDrop: already grabbing this link"
-                                            EnqueueStatus.INSUFFICIENT_STORAGE -> "Not enough free storage space"
-                                        }
-                                        Toast.makeText(this@DropActivity, msg, Toast.LENGTH_SHORT).show()
-                                        finishAndRemoveTask()
-                                    }
-                                },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DowniPalette.Lime,
-                                    contentColor = DowniPalette.Obsidian
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
+                            IconButton(
+                                onClick = { finishAndRemoveTask() },
+                                modifier = Modifier.accessibleTapTarget()
                             ) {
-                                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(DowniSpacing.xs))
-                                Text("Grab Now", fontWeight = FontWeight.Bold)
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Close",
+                                    tint = DowniPalette.TextSecondary
+                                )
                             }
                         }
+
+                        Spacer(Modifier.height(DowniSpacing.sm))
+
+                        // Thumbnail + Title preview row
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(width = 88.dp, height = 56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF172114), Color(0xFF0A0D10))
+                                        )
+                                    )
+                            ) {
+                                if (quickPreview.thumbnailUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = quickPreview.thumbnailUrl,
+                                        contentDescription = quickPreview.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Movie,
+                                        contentDescription = null,
+                                        tint = DowniPalette.Lime.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(DowniSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = quickPreview.title.ifBlank { label },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = DowniPalette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                val selectedOption = dropFormats[selectedIdx]
+                                val dropAdvisor = remember(platform, selectedOption.isAudio, selectedOption.label) {
+                                    ShieldAdvisor.recommend(
+                                        platform = platform,
+                                        isAudio = selectedOption.isAudio,
+                                        durationSec = 30L,
+                                        heightPx = if ("720" in selectedOption.label) 720 else 1080
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.Shield,
+                                        contentDescription = null,
+                                        tint = if (dropAdvisor.recommendedTier == ShieldTier.DEEP_ULTRA) {
+                                            DowniPalette.Lime
+                                        } else {
+                                            DowniPalette.Success
+                                        },
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = dropAdvisor.chipText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DowniPalette.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(DowniSpacing.lg))
+
+                        SpatialQualityPillBar(
+                            formats = dropFormats,
+                            selectedIndex = selectedIdx,
+                            hazeState = null,
+                            onSelect = { selectedIdx = it }
+                        )
+
+                        Spacer(Modifier.height(DowniSpacing.lg))
+
+                        SpatialCaptureButton(
+                            isCapturing = false,
+                            enabled = !busy,
+                            label = if (busy) "STARTING…" else "CAPTURE",
+                            onCapture = {
+                                if (busy) return@SpatialCaptureButton
+                                busy = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val chosen = dropFormats[selectedIdx]
+                                scope.launch {
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        DownloadCoordinator.enqueueChecked(
+                                            context = applicationContext,
+                                            url = url,
+                                            formatId = chosen.formatId,
+                                            title = quickPreview.title,
+                                            thumbnailUrl = quickPreview.thumbnailUrl,
+                                            platform = platform,
+                                            isDrop = true
+                                        )
+                                    }
+                                    val msg = when (outcome.status) {
+                                        EnqueueStatus.QUEUED -> "⚡ DowniDrop: capturing $label…"
+                                        EnqueueStatus.DUPLICATE_ACTIVE -> "⚡ DowniDrop: already capturing this link"
+                                        EnqueueStatus.INSUFFICIENT_STORAGE -> "Not enough free storage space"
+                                    }
+                                    Toast.makeText(this@DropActivity, msg, Toast.LENGTH_SHORT).show()
+                                    finishAndRemoveTask()
+                                }
+                            },
+                            onCancel = {},
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }

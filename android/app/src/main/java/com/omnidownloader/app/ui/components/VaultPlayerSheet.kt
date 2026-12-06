@@ -95,8 +95,16 @@ fun FullScreenVaultPlayer(
     var repeatOne by remember(item.id) { mutableStateOf(playbackState.repeatOne) }
     var comparingOriginal by remember(item.id) { mutableStateOf(false) }
 
-    BackHandler(enabled = !isInPipMode) {
+    fun stopIfVideoAndDismiss() {
+        if (!playbackState.isAudioOnly) {
+            controller?.pause()
+            controller?.stop()
+        }
         onDismiss()
+    }
+
+    BackHandler(enabled = !isInPipMode) {
+        stopIfVideoAndDismiss()
     }
 
     DisposableEffect(item.mediaUri, connectToService) {
@@ -114,6 +122,10 @@ fun FullScreenVaultPlayer(
                 )
             }
             onDispose {
+                if (!playbackState.isAudioOnly) {
+                    controller?.pause()
+                    controller?.stop()
+                }
                 MediaController.releaseFuture(future)
                 controller = null
             }
@@ -151,7 +163,7 @@ fun FullScreenVaultPlayer(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = { stopIfVideoAndDismiss() },
                             modifier = Modifier.accessibleTapTarget()
                         ) {
                             Icon(

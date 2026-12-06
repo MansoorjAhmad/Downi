@@ -73,8 +73,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omnidownloader.app.data.DownloadJobEntity
 import com.omnidownloader.app.data.LocalMetrics
 import com.omnidownloader.app.ui.DowniViewModel
-import com.omnidownloader.app.ui.components.DowniBottomBar
-import com.omnidownloader.app.ui.components.DowniNavTab
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.Color
+import com.omnidownloader.app.ui.spatial.SpatialStageScreen
 import com.omnidownloader.app.ui.components.FullScreenVaultPlayer
 import com.omnidownloader.app.ui.components.InspectorModalHost
 import com.omnidownloader.app.ui.components.OnboardingOverlay
@@ -131,8 +134,17 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        senseIntent(intent)
         if (intent?.getBooleanExtra("autoPaste", false) == true) {
             viewModel.refreshClipboard()
+        }
+    }
+
+    private fun senseIntent(source: Intent?) {
+        val text = source?.getStringExtra(Intent.EXTRA_TEXT) ?: source?.data?.toString()
+        if (!text.isNullOrBlank()) {
+            val clean = DowniNativeUtils.extractAndCleanUrl(text)
+            if (!clean.isNullOrBlank()) viewModel.updateUrlInput(clean)
         }
     }
 
@@ -159,6 +171,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        senseIntent(intent)
         val hasStartTab = intent.hasExtra("startTab")
         val openQueue = intent.getBooleanExtra("openQueue", false)
         if (hasStartTab || openQueue) {
@@ -267,119 +280,81 @@ private fun DowniAppShell(
                     shape = RoundedCornerShape(14.dp)
                 )
             }
-        },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = DowniPalette.Obsidian,
-                    titleContentColor = DowniPalette.TextPrimary
-                ),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(9.dp),
-                            color = DowniPalette.SurfaceElevated,
-                            border = BorderStroke(1.dp, DowniPalette.BorderBright),
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.downi_logo_foreground),
-                                    contentDescription = "DOWNI",
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .graphicsLayer {
-                                            scaleX = 1.75f
-                                            scaleY = 1.75f
-                                        }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(DowniSpacing.md))
-                        Text("DOWNI", fontWeight = FontWeight.ExtraBold)
-                        Spacer(Modifier.width(DowniSpacing.md))
-                        StatusPill(
-                            text = if (engineInfo != null) "ENGINE READY" else "ON DEMAND",
-                            color = if (engineInfo != null) DowniPalette.Success else DowniPalette.Amber,
-                            background = if (engineInfo != null) DowniPalette.SuccessDim else DowniPalette.AmberDim,
-                            showDot = true
+        }
+    ) { _ ->
+        SpatialStageScreen(
+            urlInput = urlInput,
+            clipboardUrl = clipboardUrl,
+            inspectState = inspectState,
+            jobs = jobs,
+            shieldLabel = com.omnidownloader.app.engine.ShieldTier.fromId(settings.shieldTier).displayLabel,
+            onPasteFromClipboard = viewModel::pasteFromClipboard,
+            onClearUrl = viewModel::clearUrlInput,
+            onInspectUrl = viewModel::inspectUrl,
+            onDismissInspector = viewModel::dismissInspector,
+            onGrabFormat = { url, title, thumb, platform, formatId ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                ensureNotificationPermission()
+                viewModel.grabFromInspector(
+                    url = url,
+                    title = title,
+                    thumbnailUrl = thumb,
+                    platform = platform,
+                    formatId = formatId,
+                    subtitles = false,
+                    subLang = "en"
+                )
+                showFeedback("Capture started")
+            },
+            onCancelJob = { id ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.cancelJob(id)
+                showFeedback("Download cancelled")
+            },
+            onOpenVault = { selectedTab = 2 },
+            onOpenQueue = { selectedTab = 1 },
+            onOpenSettings = {
+                viewModel.ensureEngineInfo()
+                selectedTab = 3
+            },
+            detectPlatform = viewModel::detectPlatform
+        )
+
+        if (selectedTab in 1..3 && playerItem == null) {
+            val bottomDockClearance = 16.dp
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { selectedTab = 0 },
+                sheetState = sheetState,
+                containerColor = Color(0xFF0A0C0F).copy(alpha = 0.92f),
+                contentColor = DowniPalette.TextPrimary,
+                shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.88f)
+                ) {
+                    val sheetTitle = when (selectedTab) {
+                        1 -> "DOWNI // QUEUE"
+                        2 -> "DOWNI // VAULT"
+                        else -> "DOWNI // SETTINGS"
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = DowniSpacing.xl, vertical = DowniSpacing.sm)
+                    ) {
+                        Text(
+                            text = sheetTitle,
+                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                            color = DowniPalette.Lime
                         )
                     }
-                },
-                actions = {
-                    StatusPill(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        color = DowniPalette.Cyan,
-                        background = DowniPalette.CyanDim,
-                        modifier = Modifier.padding(end = DowniSpacing.lg)
-                    )
-                }
-            )
-        },
-        bottomBar = {
-            DowniBottomBar(
-                tabs = listOf(
-                    DowniNavTab("Grab", Icons.Rounded.Bolt),
-                    DowniNavTab("Queue", Icons.Rounded.Download, badgeCount = activeCount),
-                    DowniNavTab("Vault", Icons.Rounded.History),
-                    DowniNavTab("Settings", Icons.Rounded.Settings)
-                ),
-                selectedIndex = selectedTab,
-                hazeState = hazeState,
-                onSelect = { idx ->
-                    if (idx != selectedTab) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedTab = idx
-                        // Settings shows the engine version - load it on demand.
-                        if (idx == 3) viewModel.ensureEngineInfo()
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        val bottomDockClearance = innerPadding.calculateBottomPadding()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-                .haze(state = hazeState)
-        ) {
-            when (selectedTab) {
-                    0 -> GrabScreen(
-                        urlInput = urlInput,
-                        clipboardUrl = clipboardUrl,
-                        detectedUrls = detectedUrls,
-                        recentJobs = jobs,
-                        onUrlChange = viewModel::updateUrlInput,
-                        onClearUrl = viewModel::clearUrlInput,
-                        onPaste = viewModel::pasteFromClipboard,
-                        onDismissClipboard = viewModel::dismissClipboard,
-                        onInspect = viewModel::inspectUrl,
-                        onQuickGrab = { url ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            ensureNotificationPermission()
-                            viewModel.grabQuick(url)
-                            showFeedback("Added to Queue")
-                        },
-                        onBatchGrab = { urls ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            ensureNotificationPermission()
-                            viewModel.grabBatch(urls)
-                            showFeedback("Queued ${urls.size} downloads")
-                        },
-                        onCancelJob = { id ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.cancelJob(id)
-                            showFeedback("Download cancelled")
-                        },
-                        onOpenQueue = { selectedTab = 1 },
-                        onOpenMedia = { uri, _ ->
-                            playerItem = jobs.firstOrNull { it.mediaUri == uri }
-                                ?: run { viewModel.openSavedMedia(uri, "video/mp4"); null }
-                        },
-                        detectPlatform = viewModel::detectPlatform,
-                        bottomContentPadding = bottomDockClearance
-                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (selectedTab) {
 
                     1 -> QueueScreen(
                         jobs = jobs,
@@ -478,6 +453,9 @@ private fun DowniAppShell(
                         onDownloadUpdate = viewModel::downloadUpdate,
                         bottomContentPadding = bottomDockClearance
                     )
+                    }
+                    }
+                }
             }
         }
     }

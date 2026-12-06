@@ -19,14 +19,14 @@ import androidx.compose.ui.unit.sp
  * - TextMuted (#7D8B99): ~5.1:1 (AA)
  */
 object DowniPalette {
-    // Core Neutrals
-    val Obsidian = Color(0xFF090B0D)
-    const val ObsidianHex = 0xFF090B0D.toInt()
-    val Surface = Color(0xFF11151B)
-    val SurfaceElevated = Color(0xFF171D26)
-    val SurfaceHighlight = Color(0xFF1F2733)
-    val Border = Color(0xFF232C38)
-    val BorderBright = Color(0xFF334050)
+    // Core Neutrals (v4.3 Spatial Glass: pure OLED black + smoked glass)
+    val Obsidian = Color(0xFF000000)
+    const val ObsidianHex = 0xFF000000.toInt()
+    val Surface = Color(0xFF0D0F12)
+    val SurfaceElevated = Color(0xFF14181D)
+    val SurfaceHighlight = Color(0xFF1C2229)
+    val Border = Color(0xFF222830)
+    val BorderBright = Color(0xFF38424F)
 
     // Primary Accent (sparingly used for primary CTAs & active states)
     val Lime = Color(0xFFC8FF00)
