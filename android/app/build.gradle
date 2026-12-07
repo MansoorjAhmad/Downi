@@ -17,9 +17,9 @@ chaquopy {
             // through yt-dlp releases, so bump this deliberately (monthly cadence,
             // or immediately when a platform breaks).
             //
-            // Wheel artifact SHA-256: d9efc48001599179033cf97b9cb2c268be52eea10d068cb7a54e19f70aed7bf8
+            // Wheel artifact SHA-256: af52131cf6ef0229e64ee9e240d3da0befd8c3cecaf413a26df208e8c0045122
             // Rollback pin: install("yt-dlp==2026.11.4.232659.dev0")
-            install("yt-dlp==2026.11.24.232653.dev0")
+            install("yt-dlp==2026.12.6.3813.dev0")
             // Wheel artifact SHA-256: e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1
             install("certifi==2026.10.23")
         }
