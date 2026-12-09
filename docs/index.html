@@ -106,41 +106,29 @@ ul,ol{margin:0;padding:0;list-style:none}
    Top navigation
 ---------------------------------------------------------------- */
 .nav{
-  position:fixed;top:14px;left:50%;z-index:120;overflow:hidden;
-  width:min(1400px,calc(100% - 40px));transform:translateX(-50%);
-  border:1px solid rgba(244,247,248,.105);border-radius:16px;
-  background:rgba(10,14,17,.72);
-  -webkit-backdrop-filter:blur(18px) saturate(1.35);
-  backdrop-filter:blur(18px) saturate(1.35);
-  box-shadow:
-    inset 0 1px 0 rgba(244,247,248,.07),
-    inset 0 0 0 1px rgba(198,255,61,.035),
-    0 0 26px rgba(198,255,61,.05),
-    0 18px 50px rgba(0,0,0,.5);
-  transition:top .25s var(--ease),background .25s var(--ease),box-shadow .25s var(--ease);
+  position:fixed;top:0;left:0;right:0;z-index:120;
+  background:linear-gradient(to bottom,rgba(9,11,13,.62),rgba(9,11,13,0));
+  border-bottom:1px solid transparent;
+  transition:background .25s var(--ease),border-color .25s var(--ease);
 }
 .nav.scrolled{
-  top:9px;background:rgba(9,12,15,.9);
-  -webkit-backdrop-filter:blur(24px) saturate(1.45);
-  backdrop-filter:blur(24px) saturate(1.45);
-  box-shadow:
-    inset 0 1px 0 rgba(244,247,248,.08),
-    inset 0 0 0 1px rgba(198,255,61,.055),
-    0 0 32px rgba(198,255,61,.06),
-    0 20px 54px rgba(0,0,0,.62);
+  background:rgba(9,11,13,.9);
+  -webkit-backdrop-filter:blur(20px) saturate(1.4);
+  backdrop-filter:blur(20px) saturate(1.4);
+  border-bottom-color:var(--line);
 }
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-  .nav{background:rgba(9,12,15,.97)}
+  .nav.scrolled{background:rgba(9,11,13,.97)}
 }
 .nav-inner{
-  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;
-  gap:18px;height:60px;padding:0 10px 0 16px;
-  transition:height .25s var(--ease),padding .25s var(--ease);
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;
+  gap:24px;height:76px;padding:0 var(--pad);
+  transition:height .25s var(--ease);
 }
-.nav.scrolled .nav-inner{height:52px;padding:0 8px 0 12px}
+.nav.scrolled .nav-inner{height:60px}
 .nav-brand{
-  display:inline-flex;align-items:center;gap:10px;justify-self:start;
-  padding:4px;margin:-4px;border-radius:8px;text-decoration:none;
+  display:inline-flex;align-items:center;gap:11px;justify-self:start;
+  padding:6px;margin:-6px;border-radius:6px;text-decoration:none;
 }
 .nav-mark{
   display:block;width:30px;height:30px;border-radius:8px;
@@ -150,30 +138,27 @@ ul,ol{margin:0;padding:0;list-style:none}
 .nav-word{font-weight:750;font-size:16px;letter-spacing:-.02em;white-space:nowrap}
 .nav-word i{font-style:normal;color:var(--lime)}
 .nav-links{
-  position:relative;justify-self:center;display:flex;align-items:center;gap:2px;
-  padding:3px;border-radius:999px;
+  position:relative;justify-self:center;display:flex;align-items:center;gap:0;
 }
-.nav-pill{
-  position:absolute;left:0;top:3px;height:calc(100% - 6px);width:0;border-radius:999px;
-  background:rgba(198,255,61,.1);border:1px solid rgba(198,255,61,.26);
-  box-shadow:0 0 16px rgba(198,255,61,.08),inset 0 1px 0 rgba(198,255,61,.07);
+.nav-ind{
+  position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--lime);
+  box-shadow:0 0 12px rgba(198,255,61,.55);
   opacity:0;pointer-events:none;
-  transition:transform .28s var(--ease),width .28s var(--ease),opacity .2s;
+  transition:transform .3s var(--ease),width .3s var(--ease),opacity .2s;
 }
-.nav-pill.on{opacity:1}
+.nav-ind.on{opacity:1}
 .nav-links a{
   position:relative;z-index:1;display:inline-flex;align-items:center;white-space:nowrap;
-  font-family:var(--mono);font-size:9px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;
-  color:#8B969C;text-decoration:none;padding:8px 10px;border-radius:999px;
-  transition:color .18s,transform .18s var(--ease);
+  font-family:var(--mono);font-size:9.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;
+  color:#8B969C;text-decoration:none;padding:8px 12px;
+  transition:color .18s var(--ease);
 }
-.nav-links a:hover{color:var(--ice);transform:translateY(-1px)}
+.nav-links a:hover{color:var(--ice)}
 .nav-links a[aria-current]{color:var(--lime)}
-.nav-actions{justify-self:end;display:flex;align-items:center;gap:10px}
+.nav-actions{justify-self:end;display:flex;align-items:center;gap:18px}
 .nav-chip{
-  display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 10px;
-  border:1px solid rgba(244,247,248,.1);border-radius:999px;white-space:nowrap;
-  font-family:var(--mono);font-size:8.5px;letter-spacing:.13em;text-transform:uppercase;color:#8B969C;
+  display:inline-flex;align-items:center;gap:8px;white-space:nowrap;
+  font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;color:#8B969C;
 }
 .nav-chip i{width:4px;height:4px;border-radius:50%;background:var(--lime);box-shadow:0 0 7px rgba(198,255,61,.7)}
 .nav-cta{
@@ -198,8 +183,8 @@ ul,ol{margin:0;padding:0;list-style:none}
 .nav-burger span{display:block;width:16px;height:1.5px;background:currentColor;margin:2.5px 0}
 .nav-burger:hover{border-color:rgba(198,255,61,.45);background:rgba(198,255,61,.06)}
 .nav-progress{
-  position:absolute;left:15px;right:15px;bottom:0;height:2px;overflow:hidden;
-  border-radius:2px;background:rgba(244,247,248,.06);
+  position:absolute;left:0;right:0;top:0;height:1px;overflow:hidden;
+  background:rgba(244,247,248,.05);
 }
 .nav-progress span{
   display:block;height:100%;background:var(--lime);transform:scaleX(0);transform-origin:0 50%;
@@ -252,27 +237,24 @@ body.menu-open{overflow:hidden}
 .sheet-foot .btn{height:46px;padding:0 6px 0 16px;font-size:9.5px;flex:none}
 .sheet-foot .btn .arw{width:32px;height:32px}
 
-@media(max-width:1099px){.nav-chip{display:none}}
-@media(max-width:920px){
-  .nav-inner{gap:10px}
-  .nav-links a{font-size:8.5px;letter-spacing:.09em;padding:7px 8px}
-  .nav-cta{font-size:8.5px;padding-left:10px;gap:7px}
+@media(max-width:1199px){.nav-chip{display:none}}
+@media(max-width:1150px){
+  .nav-inner{gap:14px}
+  .nav-links a{font-size:8.5px;letter-spacing:.1em;padding:8px 8px}
 }
-@media(min-width:768px){.nav-sheet{display:none}}
-@media(max-width:767px){
-  .nav{width:calc(100% - 24px);top:10px;border-radius:14px}
-  .nav-inner{grid-template-columns:minmax(0,1fr) auto;height:56px;padding:0 8px 0 12px;gap:8px}
-  .nav.scrolled{top:7px}
-  .nav.scrolled .nav-inner{height:50px;padding:0 6px 0 10px}
+@media(min-width:960px){.nav-sheet{display:none}}
+@media(max-width:959px){
+  .nav-inner{grid-template-columns:minmax(0,1fr) auto;height:64px;gap:10px}
+  .nav.scrolled .nav-inner{height:56px}
   .nav-links,.nav-chip{display:none}
   .nav-burger{display:grid}
-  .nav-brand{gap:8px}
+  .nav-brand{gap:9px}
   .nav-word{font-size:15px}
   .nav-cta{height:36px;font-size:8.5px;padding-left:10px}
   .nav-cta .nav-arw{width:26px;height:26px;font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){
-  .nav,.nav-inner,.nav-mark,.nav-pill,.nav-links a,.nav-cta,.nav-arw,
+  .nav,.nav-inner,.nav-mark,.nav-ind,.nav-links a,.nav-cta,.nav-arw,
   .nav-sheet,.sheet-close,.sheet-links a{transition:none}
   .nav-sheet.open .sheet-links a{transition-delay:0s}
 }
@@ -904,14 +886,14 @@ section[id],#main{scroll-margin-top:104px}
     </a>
 
     <nav class="nav-links" aria-label="Sections">
-      <span class="nav-pill" aria-hidden="true"></span>
-      <a href="#what" data-nav-link aria-label="What it does">What</a>
-      <a href="#grab" data-nav-link aria-label="The grab">Grab</a>
-      <a href="#keep" data-nav-link aria-label="The Vault">Vault</a>
-      <a href="#stealth" data-nav-link aria-label="Stealth Pass">Stealth</a>
-      <a href="#fail" data-nav-link aria-label="Honest failures">Failures</a>
-      <a href="#install" data-nav-link aria-label="Install">Install</a>
-      <a href="#answers" data-nav-link aria-label="Answers">Answers</a>
+      <span class="nav-ind" aria-hidden="true"></span>
+      <a href="#what" data-nav-link>Overview</a>
+      <a href="#grab" data-nav-link>How it works</a>
+      <a href="#keep" data-nav-link>Library</a>
+      <a href="#stealth" data-nav-link>Stealth Pass</a>
+      <a href="#fail" data-nav-link>Limits</a>
+      <a href="#install" data-nav-link>Install</a>
+      <a href="#answers" data-nav-link>FAQ</a>
     </nav>
 
     <div class="nav-actions">
@@ -936,13 +918,13 @@ section[id],#main{scroll-margin-top:104px}
     <button class="sheet-close" type="button" aria-label="Close sections menu"><span></span></button>
   </div>
   <nav class="sheet-links" aria-label="Sections">
-    <a href="#what" data-nav-link style="--i:0"><span class="tick" aria-hidden="true"></span>What</a>
-    <a href="#grab" data-nav-link style="--i:1"><span class="tick" aria-hidden="true"></span>Grab</a>
-    <a href="#keep" data-nav-link style="--i:2"><span class="tick" aria-hidden="true"></span>Vault</a>
-    <a href="#stealth" data-nav-link style="--i:3"><span class="tick" aria-hidden="true"></span>Stealth</a>
-    <a href="#fail" data-nav-link style="--i:4"><span class="tick" aria-hidden="true"></span>Failures</a>
+    <a href="#what" data-nav-link style="--i:0"><span class="tick" aria-hidden="true"></span>Overview</a>
+    <a href="#grab" data-nav-link style="--i:1"><span class="tick" aria-hidden="true"></span>How it works</a>
+    <a href="#keep" data-nav-link style="--i:2"><span class="tick" aria-hidden="true"></span>Library</a>
+    <a href="#stealth" data-nav-link style="--i:3"><span class="tick" aria-hidden="true"></span>Stealth Pass</a>
+    <a href="#fail" data-nav-link style="--i:4"><span class="tick" aria-hidden="true"></span>Limits</a>
     <a href="#install" data-nav-link style="--i:5"><span class="tick" aria-hidden="true"></span>Install</a>
-    <a href="#answers" data-nav-link style="--i:6"><span class="tick" aria-hidden="true"></span>Answers</a>
+    <a href="#answers" data-nav-link style="--i:6"><span class="tick" aria-hidden="true"></span>FAQ</a>
   </nav>
   <div class="sheet-foot">
     <span class="meta">Free · 27 MB<br>Android 7.0+</span>
@@ -1418,7 +1400,7 @@ section[id],#main{scroll-margin-top:104px}
   ---------------------------------------------------------------- */
   var nav=d.getElementById('siteNav');
   var bar=d.getElementById('navProgress');
-  var pill=d.querySelector('.nav-pill');
+  var ind=d.querySelector('.nav-ind');
   var navLinks=[].slice.call(d.querySelectorAll('.nav-links a'));
   var allLinks=[].slice.call(d.querySelectorAll('[data-nav-link]'));
   var secs=navLinks.map(function(a){return d.getElementById(a.getAttribute('href').slice(1));}).filter(Boolean);
@@ -1438,15 +1420,15 @@ section[id],#main{scroll-margin-top:104px}
     for(var i=0;i<navLinks.length;i++){
       if(navLinks[i].getAttribute('href')==='#'+id){target=navLinks[i];break;}
     }
-    if(!pill) return;
-    if(!target){pill.classList.remove('on');return;}
-    if(instant){pill.style.transition='none';}
-    pill.style.transform='translateX('+target.offsetLeft+'px)';
-    pill.style.width=target.offsetWidth+'px';
-    pill.classList.add('on');
+    if(!ind) return;
+    if(!target){ind.classList.remove('on');return;}
+    if(instant){ind.style.transition='none';}
+    ind.style.transform='translateX('+target.offsetLeft+'px)';
+    ind.style.width=target.offsetWidth+'px';
+    ind.classList.add('on');
     if(instant){
-      void pill.offsetWidth;
-      pill.style.transition='';
+      void ind.offsetWidth;
+      ind.style.transition='';
     }
   }
 
@@ -1557,7 +1539,7 @@ section[id],#main{scroll-margin-top:104px}
     if(e.target.closest('.nav-sheet')||e.target.closest('.nav-burger')) return;
     closeMenu();
   });
-  var wide=window.matchMedia('(min-width:768px)');
+  var wide=window.matchMedia('(min-width:960px)');
   if(wide.addEventListener){wide.addEventListener('change',function(e){if(e.matches) closeMenu();});}
 })();
 </script>
