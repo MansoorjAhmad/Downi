@@ -905,7 +905,6 @@ section[id],#main{scroll-margin-top:104px}
 
     <nav class="nav-links" aria-label="Sections">
       <span class="nav-pill" aria-hidden="true"></span>
-      <a href="#top" data-nav-link aria-current="location">Top</a>
       <a href="#what" data-nav-link aria-label="What it does">What</a>
       <a href="#grab" data-nav-link aria-label="The grab">Grab</a>
       <a href="#keep" data-nav-link aria-label="The Vault">Vault</a>
@@ -937,14 +936,13 @@ section[id],#main{scroll-margin-top:104px}
     <button class="sheet-close" type="button" aria-label="Close sections menu"><span></span></button>
   </div>
   <nav class="sheet-links" aria-label="Sections">
-    <a href="#top" data-nav-link aria-current="location" style="--i:0"><span class="tick" aria-hidden="true"></span>Top</a>
-    <a href="#what" data-nav-link style="--i:1"><span class="tick" aria-hidden="true"></span>What</a>
-    <a href="#grab" data-nav-link style="--i:2"><span class="tick" aria-hidden="true"></span>Grab</a>
-    <a href="#keep" data-nav-link style="--i:3"><span class="tick" aria-hidden="true"></span>Vault</a>
-    <a href="#stealth" data-nav-link style="--i:4"><span class="tick" aria-hidden="true"></span>Stealth</a>
-    <a href="#fail" data-nav-link style="--i:5"><span class="tick" aria-hidden="true"></span>Failures</a>
-    <a href="#install" data-nav-link style="--i:6"><span class="tick" aria-hidden="true"></span>Install</a>
-    <a href="#answers" data-nav-link style="--i:7"><span class="tick" aria-hidden="true"></span>Answers</a>
+    <a href="#what" data-nav-link style="--i:0"><span class="tick" aria-hidden="true"></span>What</a>
+    <a href="#grab" data-nav-link style="--i:1"><span class="tick" aria-hidden="true"></span>Grab</a>
+    <a href="#keep" data-nav-link style="--i:2"><span class="tick" aria-hidden="true"></span>Vault</a>
+    <a href="#stealth" data-nav-link style="--i:3"><span class="tick" aria-hidden="true"></span>Stealth</a>
+    <a href="#fail" data-nav-link style="--i:4"><span class="tick" aria-hidden="true"></span>Failures</a>
+    <a href="#install" data-nav-link style="--i:5"><span class="tick" aria-hidden="true"></span>Install</a>
+    <a href="#answers" data-nav-link style="--i:6"><span class="tick" aria-hidden="true"></span>Answers</a>
   </nav>
   <div class="sheet-foot">
     <span class="meta">Free · 27 MB<br>Android 7.0+</span>
@@ -960,7 +958,6 @@ section[id],#main{scroll-margin-top:104px}
   <section class="hero" id="top">
     <div class="hero-grid">
       <div class="hero-copy">
-        <p class="kicker"><span class="dot"></span> Grab any video <span class="slash">/</span> Keep it on your phone</p>
         <h1 class="hero-title" aria-label="Watch it. Keep it.">
           <span class="line" aria-hidden="true">WATCH IT<span class="p">.</span></span>
           <span class="line serifline" aria-hidden="true">keep it<span class="p">.</span></span>
@@ -1441,7 +1438,8 @@ section[id],#main{scroll-margin-top:104px}
     for(var i=0;i<navLinks.length;i++){
       if(navLinks[i].getAttribute('href')==='#'+id){target=navLinks[i];break;}
     }
-    if(!pill||!target) return;
+    if(!pill) return;
+    if(!target){pill.classList.remove('on');return;}
     if(instant){pill.style.transition='none';}
     pill.style.transform='translateX('+target.offsetLeft+'px)';
     pill.style.width=target.offsetWidth+'px';
@@ -1469,7 +1467,7 @@ section[id],#main{scroll-margin-top:104px}
       var p=max>0?Math.min(1,Math.max(0,y/max)):0;
       bar.style.transform='scaleX('+p+')';
     }
-    if(y<=2){setActive('top');}
+    if(y<=2 || (secs[0] && secs[0].getBoundingClientRect().top > window.innerHeight*.46)){setActive('top');}
     else if(max>0 && y>=max-2 && navLinks.length){setActive(navLinks[navLinks.length-1].getAttribute('href').slice(1));}
     lastY=y;
     ticking=false;
