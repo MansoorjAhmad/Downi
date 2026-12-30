@@ -1,0 +1,49 @@
+name: Report a problem
+description: Something failed during installation, capture, playback or update.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read the [troubleshooting guide](https://github.com/MansoorjAhmad/Downi/blob/main/guides/help.md) first.
+        This report is public. Remove private links, personal details, tokens and raw logs.
+        For security concerns, follow [SECURITY.md](https://github.com/MansoorjAhmad/Downi/blob/main/SECURITY.md).
+  - type: input
+    id: versions
+    attributes:
+      label: DOWNI and Android versions
+      placeholder: DOWNI 4.3.1 on Android 14
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Install or update
+        - Clipboard or DowniDrop
+        - Preview or format selection
+        - Capture or Queue
+        - Vault or playback
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source platform or file type
+      placeholder: Public ARY+ episode, local MP4, or no media involved
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include only steps you can share publicly.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the exact error text after removing personal information.
+    validations:
+      required: true

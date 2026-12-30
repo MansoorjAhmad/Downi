@@ -1,0 +1,94 @@
+# Dependencies
+node_modules/
+
+# Local Android SDK and Caches
+.android-home/
+.gradle-cache/
+.npm-cache/
+android-sdk/
+test_out/
+# The verification toolkit is TRACKED (2026-09-28): the scripts that made every v3.3 gate
+# reproducible - the Lottie generator behind the committed art, the state/motion/touch gates,
+# safe_shot.ps1 (the UTF-16 screenshot rule) and core_web_anim.py (the foreground-cost instrument).
+# Everything vendored around them stays out: tools/jdk and tools/python311 are whole toolchain
+# distributions, and the installers/packages are caught by the *.exe / *.zip rules below.
+tools/*
+!tools/*.py
+!tools/*.ps1
+!tools/*.cmd
+!tools/*.md
+!tools/*.json
+# A gate that CI runs has to be in the repo. `_tabcheck.js` checks that a tab switch clears the
+# view and the nav item it left behind - the failure a silent deletion produces, which gradle,
+# the JVM tests and `assembleDebug` cannot see (it cost v3.5.0 one defect, caught by hand).
+!tools/*.js
+# tools/harness holds the on-device measurement harnesses (scripts + README), the same kind of content
+# the rules above keep: a nested directory needs its own re-include, because `tools/*` excludes the
+# directory itself and git never descends into an excluded directory to apply `!tools/*.ps1`.
+!tools/harness/
+!tools/harness/*.ps1
+!tools/harness/*.md
+__pycache__/
+*.pyc
+*.pyo
+
+# Local verification/build logs (Phase 5 cleanup - never tracked)
+_*.log
+build_v*.log
+
+# Android Build Outputs & Local configs
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+android/.idea/
+*.iml
+.gradle/
+build/
+
+# Binary files & local archives
+*.apk
+*.exe
+*.zip
+*.keystore
+*.jks
+original-OmniDownloader.apk
+recovered-apk-ui.html
+
+# Stray test media downloaded during engine testing
+/*.mp4
+
+# OS and Editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+
+# Transient command output from device/verify sessions (added 2026-09-25)
+# These are captured stdout/stderr of one-off adb, gradle and logcat runs — they belong in the
+# session, not in the repo. The helper scripts that produce them (`_core_*.cmd`) ARE tracked.
+_build_out.txt
+_build_err.txt
+_diag_out.txt
+_diag_err.txt
+_logcat_killwatch.txt
+_logcat_killwatch.err
+_logcat_killwatch2.txt
+_kw2.err
+_scroll.err
+_scroll2.err
+adapter*.txt
+android/build-out.txt
+android/build-err.txt
+
+# The `_*` convention, decided once (2026-09-28, F7 of V3.3.1_COMPLETION_PLAN.md). The root carries 8
+# TRACKED `_*.cmd` / `_*.ps1` helpers -- those are the dev commands and they stay tracked. The 23
+# UNTRACKED `_*.txt` files are captures of one-off runs, which is exactly what the twelve named rules
+# above already ignore by hand; these two lines finish that sentence instead of naming the next log.
+# Nothing dangles: the only `_*` files any doc cites are `_m4_frames.log` and `_m7_regression.log`,
+# and `*.log` is ignored above (they are on disk, they are just not version-controlled).
+_*.txt
+_*.err
+

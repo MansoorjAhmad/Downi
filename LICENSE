@@ -1,0 +1,36 @@
+DOWNI — Proprietary Software License
+
+Copyright (c) 2026 Mansoor Ahmad. All rights reserved.
+
+1. Grant of Permission to Use (Free of Charge)
+   Subject to the terms below, Mansoor Ahmad grants you a personal, non-exclusive,
+   non-transferable, revocable, royalty-free permission to download, install,
+   and use official compiled Android application packages (APKs) of DOWNI free
+   of charge for lawful purposes.
+
+2. Proprietary Rights Retained
+   All original source code, user interface designs, branding, artwork,
+   documentation, and compiled DOWNI-specific components remain the exclusive
+   property of Mansoor Ahmad. Except for the permission expressly granted in
+   Section 1, no license or right is granted to copy, modify, redistribute,
+   sublicense, sell, reverse engineer, decompile, disassemble, or create
+   derivative works of DOWNI's original components, except to the extent
+   permitted by mandatory applicable law.
+
+3. Third-Party Open-Source Components
+   DOWNI incorporates third-party open-source libraries, fonts, and runtime
+   components that remain licensed under their respective terms. Nothing in
+   this license restricts, limits, or overrides any rights granted to you under
+   those third-party licenses. See THIRD_PARTY_NOTICES.md and the licenses/
+   directory for full attributions, source-availability notices, and license texts.
+
+4. No Warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+5. Official Releases
+   Only signed APKs published at https://github.com/MansoorjAhmad/Downi/releases
+   and signed by the verified release certificate SHA-256
+   431131731d7b26dadd6dc6ffa3ef337853f30a63decbb863bcec2a61bb0785e5
+   are official DOWNI releases.

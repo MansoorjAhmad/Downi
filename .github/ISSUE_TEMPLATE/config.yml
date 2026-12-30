@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Install or update DOWNI
+    url: https://github.com/MansoorjAhmad/Downi/blob/main/guides/install.md
+    about: Find the official APK, checksum and instructions for a rejected update.
+  - name: Security reporting
+    url: https://github.com/MansoorjAhmad/Downi/blob/main/SECURITY.md
+    about: Request a private reporting channel without posting sensitive details.

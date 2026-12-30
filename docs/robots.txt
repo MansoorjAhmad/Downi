@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mansoorjahmad.github.io/Downi/sitemap.xml
